@@ -1,0 +1,49 @@
+#pragma once
+// The terminal: raw input in, a screen of cells out. The Windows version is
+// console_win32.cpp; a Linux/ANSI version can implement the same interface.
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "tv/event.h"
+#include "tv/screen.h"
+
+namespace plat {
+
+enum class CursorShape { Underline, Block };
+
+class Console {
+ public:
+  Console();
+  ~Console();
+  Console(const Console&) = delete;
+  Console& operator=(const Console&) = delete;
+
+  // Switches to the alternate screen and raw input. Undone by close(), and
+  // also on Ctrl+Break, the window closing, or a crash.
+  bool open(std::u32string& error);
+  void close();
+
+  void size(int& w, int& h);
+
+  // Waits up to timeoutMs for an event. Returns false on timeout.
+  bool poll(tv::Event& e, int timeoutMs);
+
+  // Sends the cells that changed since the last call.
+  void present(const tv::ScreenBuffer& sb, bool cursorVisible, int cx, int cy, CursorShape shape);
+  void invalidate();  // next present() redraws everything
+
+  void setTitle(std::u32string_view title);
+
+  struct Impl;
+
+ private:
+  std::unique_ptr<Impl> impl_;
+};
+
+// The system clipboard. Text uses '\n' line breaks on this side.
+bool clipboardSet(std::u32string_view text);
+bool clipboardGet(std::u32string& text);
+
+}  // namespace plat

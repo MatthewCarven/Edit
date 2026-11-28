@@ -1,0 +1,148 @@
+# Edit — plan
+
+A multi-window text editor for the terminal, in the spirit of Borland Turbo C++ 4.5's
+DOS IDE. The program is called **Edit** (`edit.exe`); the folder is `CEdit Tui`.
+
+Agreed with Matthew, 2026-11-29.
+
+## Decisions
+
+| Question | Choice | Why |
+|---|---|---|
+| Language | **C++20**, MSVC (Visual Studio 2026 Community, toolset 14.52) | Matches the name and the Turbo C++ roots; one small native exe, no dependencies |
+| Foundation | **Our own framework**, Turbo Vision-shaped | Ours to shape; no third-party code to work around |
+| Keys | **Both** CUA (Ctrl+C/X/V/Z, Shift+arrows) and Borland (Ctrl+Ins, Shift+Ins, Shift+Del, Ctrl+K/Ctrl+Q) | Modern muscle memory plus the real Borland feel; remappable later |
+| Look | **Both themes**: Classic Borland (default) and Modern dark, switchable from Options | |
+| Platform | Windows console first; platform layer kept thin so a Linux/ANSI backend can follow | |
+
+`edit` isn't already a command on this machine (checked 2026-11-29), so `edit.exe` won't collide.
+Microsoft's own "Edit" can be installed via winget. If it ever is, ours may need a different
+exe name or a PATH order.
+
+## Architecture
+
+```
+src/
+  platform/   console_win32.cpp: raw input (keys, mouse, resize), screen output, clipboard
+  tv/         the framework: ScreenBuffer, View, Group, Window, Desktop, MenuBar,
+              StatusLine, Dialog, and controls (Button, InputLine, CheckBox, RadioButtons,
+              ListBox, ScrollBar, Label)
+  editor/     TextBuffer, UndoStack, EditorView, Search, Syntax
+  app/        EditApp: commands, menus, keymap, themes, config, session
+build.cmd     finds vcvars64 via vswhere, runs cl /std:c++20 /utf-8 /O2 /W4 /EHsc
+```
+
+**Views, as in Turbo Vision.** Everything on screen is a `View` with bounds, a draw method and
+an event handler. A `Group` holds child views (Desktop → Windows → EditorView + ScrollBars).
+Events route three ways:
+- **Keyboard** goes to the focused view along the focus chain, and bubbles up if unhandled.
+- **Mouse** goes to the topmost view under the pointer.
+- **Commands** (cmSave, cmCopy, cmTile…) are broadcast or sent along the focus chain. Menus and
+  the status line only *emit* commands, so every action exists once and can be bound to any key.
+
+**Screen.** A grid of cells (code point + colour attribute). Each frame is drawn into a back
+buffer, diffed against the last frame, and only changed runs are written out
+(`WriteConsoleOutputW`). The classic Borland palette is the 16-colour console palette, so that
+theme is exact. Drop shadows are drawn by dimming the cells beneath a window.
+
+**Text buffer.** `std::vector<std::u32string>`, one entry per line: simple to edit and index by
+column, and fine for files into the tens of MB. Load/save as UTF-8 (BOM kept if present), with
+each file's own line ending (CRLF or LF) detected and preserved. Wide (CJK/emoji) cell widths
+come later.
+
+**Undo.** A stack of insert/delete records with cursor state. Consecutive typing groups into one
+step; every edit command (paste, block indent, replace-all) is one step.
+
+**Clipboard.** The Windows clipboard (`CF_UNICODETEXT`), so copy/paste works with other apps.
+Plus an internal copy for column blocks.
+
+## Known hazards
+
+- **Windows Terminal claims some keys before the app sees them.** By default it binds Ctrl+V and
+  Ctrl+Shift+V to its own paste (the text arrives as typed keys, not as Ctrl+V), Ctrl+C to copy
+  when the terminal has a selection, plus Alt+Enter, F11, Ctrl+Tab, Ctrl+Shift+T/W/F/P and Ctrl+=.
+  Plan: detect a paste burst (or bracketed paste) and insert it as one undoable paste with
+  auto-indent off. Keep the Borland keys (Shift+Ins etc.) as the always-works route. Avoid binding
+  anything else Windows Terminal owns. Old conhost passes everything through.
+- **Quick Edit mode** in conhost eats mouse clicks: switch it off at startup and restore it on exit.
+- **Restore the console exactly on exit**: modes, cursor, screen contents and codepage, including
+  after a crash (SetConsoleCtrlHandler plus an unhandled-exception filter).
+
+## Milestones
+
+Each is about one session; one at a time, per the working agreement.
+
+### M1: the editor core, in one window (done 2026-11-29)
+Also landed early: mouse (click, drag, double/triple click, wheel, scroll-bar arrows), Open and
+Go to line prompts, the F1 help screen, duplicate/move line, and both themes (`--theme=dark`;
+the Options menu switch is still M2). Tested end to end through ConPTY (`build.cmd pty`).
+- Platform layer: input events, resize, double-buffered output, clipboard, clean restore
+- TextBuffer + UndoStack (unlimited undo/redo)
+- EditorView: arrows, Ctrl+arrows by word, Home/End, PgUp/PgDn, Ctrl+Home/End, Shift-selection,
+  insert/overwrite, Tab/Shift+Tab, auto-indent, Backspace/Delete across lines
+- Copy / Cut / Paste / Delete selection / Select All (both key schemes)
+- Open (from the command line), Save, Save As (simple prompt for now); UTF-8 + line endings kept
+- Status line: line:col, modified marker, INS/OVR, CRLF/LF, encoding
+- Unit tests for TextBuffer and UndoStack (a small test exe, no framework)
+
+### M2: the Borland desktop
+- Desktop with a textured background; multiple overlapping Windows with double-line frames, title,
+  window number, close box `[■]`, zoom box `[↑]`, scroll bars, drop shadows
+- Move/resize by mouse drag and by keyboard (Ctrl+F5); Zoom (F5), Next/Prev (F6/Shift+F6),
+  Alt+1–9, Window list (Alt+0), Tile, Cascade, Close (Alt+F3), Close all
+- Menu bar (File Edit Search Window Options Help) with Alt hotkeys and drop-downs; status bar of
+  function-key hints that changes with context
+- Dialog framework and controls; File Open / Save As dialog with a directory and drive browser;
+  message boxes; "Save changes to X?" on close and on exit
+- Themes: Classic and Dark, switch in Options → Colors
+
+### M3: power editing
+- Find, Replace (match case, whole words, regex, direction, scope), Find Next F3, Go to line
+- Mouse in the editor: click, drag-select, double-click word, triple-click line, wheel
+- Column/block selection (Alt+drag, Alt+Shift+arrows); block indent/unindent; bookmarks
+  (Ctrl+K 0–9 / Ctrl+Q 0–9); bracket matching; duplicate/move line
+- Multiple views of one file (Window → New view), sharing one buffer
+- Syntax highlighting: C/C++ first, then a simple table-driven scheme for others
+- Clipboard window (Edit → Show clipboard), recent files, restore last session
+- Config file (`edit.ini` beside the exe or in %APPDATA%): tab size, theme, keymap overrides
+
+### M4: Turbo C++ mode
+- Compile menu: run a configured build command per file type (cl, dotnet, python …)
+- Message window: captures output, parses `file(line,col): error` styles, Enter jumps to it
+- Run (Ctrl+F9), User screen (Alt+F5) to view the program's output
+- Maybe: project files, a tools menu, an output pane that stays open
+
+## Keymap
+
+As built in M1 (`src/app/keymap.cpp`); rows marked *M2+* are still planned.
+
+| Action | Modern | Borland |
+|---|---|---|
+| Copy | Ctrl+C | Ctrl+Ins |
+| Cut | Ctrl+X | Shift+Del |
+| Paste | Ctrl+V (see hazard above) | Shift+Ins |
+| Delete selection | Del, Ctrl+Del | Ctrl+K Y (block) |
+| Undo | Ctrl+Z | Alt+Backspace |
+| Redo | Ctrl+Y, Ctrl+Shift+Z | Alt+Shift+Backspace |
+| Select | Shift+movement, mouse | Ctrl+K B / K (begin/end), T (word), L (line) |
+| Block copy / move / hide / indent | | Ctrl+K C / V / H / I, U |
+| Delete word left / right | Ctrl+Backspace / Ctrl+Del | Ctrl+T |
+| Delete line / to end of line | Ctrl+Shift+Y | Ctrl+Q Y |
+| Duplicate line, move line | Ctrl+D, Alt+Up/Down | |
+| Save / Open / New | Ctrl+S / Ctrl+O / Ctrl+N | F2 / F3 |
+| Save as | Ctrl+Shift+S, F12 | |
+| Go to line | Ctrl+G | |
+| Quick moves | Ctrl+Home/End, Ctrl+PgUp/PgDn | Ctrl+Q S D R C E X B K |
+| Help / Exit | F1 | Alt+X |
+| *M2+* Find / Replace / Again | Ctrl+F / Ctrl+H / F3 | Ctrl+Q F / Ctrl+Q A / Ctrl+L |
+| *M2+* Zoom / Next window / Size-move | | F5 / F6 / Ctrl+F5 |
+| *M2+* Close window | | Alt+F3 |
+| *M2+* Menu | | F10, Alt+letter |
+
+Choices made in M1:
+- **Ctrl+Y is Redo**, not WordStar's delete-line, so delete line moved to Ctrl+Shift+Y.
+- **Ctrl+Del** deletes the selection if there is one, otherwise the word to the right. A
+  persistent Borland block is deleted only by Ctrl+K Y, so it can't vanish by accident.
+- **F3 is Open** for now (Borland). In M2, when Find arrives, F3 may become Find Next
+  (modern) with Open on Ctrl+O only: to decide then.
+- Ctrl+W (close window) is free in conhost, but some terminals use it: to decide in M2.
