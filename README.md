@@ -1,49 +1,88 @@
 # Edit
 
-A multi-window text editor for the terminal in the spirit of Borland's
-Turbo C++ DOS IDE: a desktop of blue windows with double-line frames, a
-menu bar, grey dialogs, green buttons, both modern and Borland keys.
-Written in C++20 with no dependencies; one small `edit.exe`.
+A multi-window text editor for the Windows terminal, in the spirit of the
+old DOS `edit` command and Borland's Turbo C++ IDE: a desktop of blue windows
+with double-line frames and drop shadows, a menu bar, grey dialogs with green
+buttons, and both modern keys (Ctrl+C, Ctrl+V, Ctrl+Z) and the WordStar/Borland
+ones (Ctrl+K B, Ctrl+Q F, Shift+Ins). One small `edit.exe`, written from
+scratch in C++20, with no installer and nothing else to carry around.
 
-**Status: milestone 3 of 4 done** (see [PLAN.md](PLAN.md)). The Borland
-desktop of windows, menus and dialogs (M2); Find and Replace, syntax colouring
-for 16 languages, bookmarks, bracket matching, settings in edit.ini with your
-own key bindings and recent files (M3 part 1); column blocks, several windows
-on one file, a clipboard window, the last session reopened at start, recovery
-of unsaved work when the console is closed, CJK and emoji at their real width,
-and drag selections that keep scrolling (M3 part 2). M4, the Turbo C++
-compile-and-run mode, is next.
+![Edit in the classic Borland theme: C++ and Python files tiled side by side, the Search menu open](docs/readme-classic.png)
 
-Anything not yet tried by hand is listed in [TESTLOG.md](TESTLOG.md).
+![The dark theme with the Find dialog](docs/readme-dark.png)
 
-## Build
+## What it does
 
-Needs Visual Studio 2022 or later with "Desktop development with C++".
-`build.cmd` finds the compiler itself; no Developer Prompt needed.
+**Windows.** Any number of overlapping windows, numbered 1-9. Drag a title to
+move one, its corner to resize it, double-click the title (or F5) to zoom.
+F6 moves to the next window, Alt+1 to Alt+9 jumps straight to one, and the
+Window menu tiles, cascades or lists them. Window > New view opens a second
+window on the same file, kept in step as you type.
+
+**Editing.** Unlimited undo and redo, grouped the way you'd expect (typing
+undoes a word at a time). Auto-indent, smart Home, word movement, indent and
+unindent whole lines with Tab and Shift+Tab, duplicate and move lines.
+Borland's persistent blocks (Ctrl+K B ... Ctrl+K K) as well as ordinary
+Shift-selection, and column blocks (Alt+Shift+arrows or Alt+drag) that paste
+back as columns. Bookmarks 0-9 that stay with their text, and the matching
+bracket lit up.
+
+**Find and Replace.** Plain text or regular expressions, match case, whole
+words, backwards, within the selection. Replace asks at each match or
+changes them all as one Undo; `$1` and `\n` work in regex replacements.
+
+**Syntax colouring** in Borland C++ 3.1's own colours, for C/C++, C#, Java,
+JavaScript/TypeScript, Python, Rust, Go, JSON, INI/TOML, batch files,
+PowerShell, shell scripts, SQL, Markdown, XML/HTML and makefiles.
+
+**Files.** Each file keeps its encoding and line endings: UTF-8 (with or
+without a BOM), UTF-16, or Windows-1252 for older text files, and CRLF, LF or
+CR. Saves go to a temporary file first, so a failed save never leaves half a
+file. A file dialog browses folders and drives and filters with patterns like
+`*.txt;*.md`. If the terminal is closed with unsaved changes, Edit writes them
+to a recovery file and offers them back next time. Started with no files
+named, it reopens the windows you had open last time.
+
+**The clipboard** is the Windows one, so copy and paste work with other
+programs. Windows Terminal's own Ctrl+V paste is recognised and goes in as a
+single paste (one Undo, no auto-indent).
+
+**Looks.** Classic Borland blue or a dark theme, drawn in exact 24-bit colour
+whatever your terminal's colour scheme is. Mouse support throughout; CJK and
+emoji take their proper two cells.
+
+**Settings** live in `edit.ini` (in `%APPDATA%\Edit`, or next to `edit.exe`
+for a portable copy): the Options, the theme, the last nine files (listed in
+the File menu), and a `[keys]` section where any key can be rebound, for
+example `F3 = SearchAgain`. The file lists every command name.
+
+## Getting it
+
+There's no download yet: build it from source. You need Windows 10 (1809 or
+later) or Windows 11, and Visual Studio 2022 or later with the "Desktop
+development with C++" workload. `build.cmd` finds the compiler itself, so no
+Developer Prompt is needed:
 
 ```
-build.cmd          release build: build\edit.exe
-build.cmd debug    debug build
-build.cmd test     unit tests (text buffer, encodings, undo, columns, ...)
-build.cmd pty      end-to-end tests: drives edit.exe in a pseudo console
-build.cmd all      all of the above
+build.cmd
 ```
 
-If `build\edit.exe` is running it can't be replaced; `set EDIT_OUT=build\edit-dev.exe`
-first builds and tests that exe instead.
+That makes `build\edit.exe`. It's self-contained (the only DLLs it uses come
+with Windows), so you can copy it anywhere, such as a folder on your PATH.
 
-## Run
+Edit works best in Windows Terminal but also runs in the classic console.
+It's unrelated to Microsoft's own `edit` command; if your Windows has that
+one, put this one first on your PATH or give it another name.
+
+## Using it
 
 ```
-build\edit.exe [file...]
-build\edit.exe --theme=dark notes.txt todo.txt
+edit [file...]
+edit --theme=dark notes.txt todo.txt
 ```
 
-Each file opens in its own window. A file that doesn't exist yet opens
-empty and is created on the first save. Started with no files named, Edit
-reopens the windows that were open when it last closed. Press **F1** inside
-Edit for the full key list, or **F10** for the menus. `--config=FILE` uses
-another settings file.
+Each file opens in its own window; a file that doesn't exist yet is created
+when you first save it. Press **F1** for every key, or **F10** for the menus.
 
 | | Modern | Borland |
 |---|---|---|
@@ -63,109 +102,51 @@ another settings file.
 | Close window | Ctrl+W, Ctrl+F4 | Alt+F3 |
 | Exit | | Alt+X |
 
-## What it does today
+Other options: `--config=FILE` uses another settings file, `--help` lists
+them all.
 
-- The desktop: any number of overlapping windows with drop shadows, each
-  numbered 1-9. Drag a title to move a window, its bottom-right corner to
-  resize, double-click the title (or F5) to zoom; Ctrl+F5 moves and resizes
-  from the keyboard. Window menu: Tile, Cascade, New view, Close all, List.
-- New view opens a second window on the same file (titled `name:1` and
-  `name:2`). An edit in one shows at once in the other, and each window's
-  cursor, selection, block and bookmarks stay on the same text. Closing one
-  of them doesn't ask to save; closing the last one does.
-- The last session: on exit Edit notes the open files, where their windows
-  were and where each cursor was, and reopens them next time it starts with
-  no files named. Options > Editor turns that off.
-- Recovery: if the console window is closed (its X, or the terminal tab)
-  with unsaved changes, Edit writes each modified file's text beside it as
-  `name.edit-recover` (new, unnamed files go beside edit.ini) within the
-  few seconds Windows allows. Opening the file again offers the changes
-  back: Recover (one Undo goes back to the saved file), Discard, or Cancel.
-- Menus (File, Edit, Search, Window, Options, Help) by F10, Alt+letter or
-  mouse, with key shortcuts shown and items greyed when they can't apply.
-  The status line follows what you're doing: key hints, the highlighted
-  menu item's description, or the keys for the dialog in front.
-- File dialog for Open and Save As: a list of folders, files and drives;
-  Enter on a folder goes into it, a pattern like `*.txt;*.md` filters.
-  Opening a file that's already open brings its window forward.
-- "Save changes?" when closing a modified window and on exit (each file in
-  turn, Cancel stays), Save all, and Options for the theme (Classic or Dark)
-  and the tab size, tab characters and auto indent.
-- Find and Replace: plain text or regular expressions (ECMAScript, one
-  line at a time), match case, whole words, backward, within the selection,
-  from the cursor or the whole file. Replace asks at each match (Yes, No,
-  All) or changes all at once as one Undo. `$1` and `\n` work in regex
-  replacements.
-- Syntax colouring in Borland C++ 3.1's colours (or VS Code-like in the dark
-  theme) for C/C++, C#, Java, JavaScript/TypeScript, Python, Rust, Go, JSON,
-  INI/TOML, batch files, PowerShell, shell, SQL, Markdown, XML/HTML and
-  makefiles. Off and on in Options > Editor.
-- Bookmarks 0-9 that follow the text as you edit, and the bracket pair at
-  the cursor lit up, with a key to jump between them.
-- Settings kept in `edit.ini` (in `%APPDATA%\Edit`, or beside `edit.exe`
-  for a portable copy): Options, the theme, the last nine files (in the File
-  menu) and a `[keys]` section to rebind any key, e.g. `F3 = SearchAgain`.
-- Editing: insert/overwrite, smart Home, word movement, auto-indent,
-  indent/unindent selected lines with Tab/Shift+Tab, Backspace removes an
-  indent level, delete word/line, duplicate and move lines, go to line.
-- Unlimited undo/redo, grouped sensibly: typing undoes a word at a time,
-  a paste is always one step.
-- The Windows clipboard, so copy and paste work with other programs.
-  Windows Terminal's own paste (it takes Ctrl+V and Shift+Ins for itself)
-  is recognised and inserted as a single paste, with no auto-indent.
-- Edit > Show clipboard: a read-only window with the clipboard's text,
-  kept up to date as the clipboard changes.
-- Borland persistent blocks: mark with Ctrl+K B / K (or T for a word,
-  L for a line), then copy, move, delete, indent or hide the block.
-- Column blocks: Alt+Shift+arrows or Alt+drag select a rectangle, reaching
-  past the ends of short lines; Ctrl+K N turns an ordinary selection into
-  one (then Shift+arrows change it). Copy, Cut, Paste and Del work on it,
-  and a column pastes back as a column (short lines padded with spaces),
-  even through the terminal's own paste. Other programs get plain lines.
-- Mouse: click, drag, double-click a word, triple-click a line, wheel,
-  scroll bar arrows, clickable status-line hints. Dragging a selection past
-  the window's edge keeps it scrolling while the button is held.
-- Wide characters: CJK, Hangul, kana, fullwidth forms and emoji take two
-  cells, as the terminal draws them, so the cursor and the rest of the line
-  stay where they belong. (Combining accents and emoji sequences still count
-  one cell per code point; see TODO.md.)
-- Files keep their encoding and line endings: UTF-8 (with or without BOM),
-  UTF-16 LE/BE, and Windows-1252 for anything that isn't valid UTF-8, with
-  CRLF, LF or CR preserved. Saves go to a temporary file first, then replace
-  the original, so a failed save never leaves a half-written file.
-- Classic Borland and dark themes, drawn in exact 24-bit colour whatever
-  your terminal's colour scheme.
-- The console is restored on exit, on Ctrl+Break, on closing the window,
-  and on a crash.
+## Status
 
-## Code
+Three of four milestones are done (see [PLAN.md](PLAN.md)): the editor core,
+the Borland desktop, and the power-editing features above. Next is a Turbo
+C++ mode: compile from a menu, a message window that jumps to each error,
+run the program and look at its output.
+
+It's a young program: everything is covered by automated tests, but not all
+of it has been tried by hand yet. [TESTLOG.md](TESTLOG.md) is the checklist,
+and [TODO.md](TODO.md) has the known gaps.
+
+## Building and testing
 
 ```
-src/platform/   console_win32.cpp: keys, mouse, paste bursts, output, clipboard,
-                directory listing
-src/tv/         the Turbo Vision-style framework: screen, themes, menus
-                (menu.cpp), control-based dialogs (dialog.cpp), the file
-                dialog, ready-made message/input boxes (dialogs.cpp), and
-                window arrangement (layout.cpp)
-src/editor/     TextBuffer, Document (file I/O, undo, views sharing it,
-                recovery files), EditorView, commands, screen columns and
-                column blocks (columns.cpp), Searcher (search.cpp), syntax
-                colouring (syntax.cpp)
-src/app/        EditApp (main loop, menus, file and window commands),
-                search_cmds.cpp (Find/Replace), Desktop (the windows),
-                Keymap (with key and command names), Config (edit.ini)
-src/util/       UTF conversions and character widths, file name patterns,
-                INI reading
-tests/          tests.cpp (unit), ptydrive.cpp (end-to-end via ConPTY)
+build.cmd          release build: build\edit.exe
+build.cmd debug    debug build
+build.cmd test     unit tests
+build.cmd pty      end-to-end tests
+build.cmd all      all of the above
 ```
 
-`tests/ptydrive.cpp` runs `edit.exe` inside a Windows pseudo console (what
-Windows Terminal itself uses), sends real key and mouse events, rebuilds the
-screen from what Edit draws, and checks saved files byte for byte. It writes
-`build\pty\snapshots.html` with every screen it captured, in colour. Its
-one test of the real Windows clipboard runs only if the clipboard holds plain
-text, and puts it back; the other clipboard tests set `EDIT_CLIPBOARD=private`,
-which gives Edit a clipboard of its own. It points Edit at its own `edit.ini`
-(through `EDIT_INI`) and checks at the end that the real one was never
-touched. It closes the pseudo console the way a terminal closes a tab, to
-test the recovery files.
+If `build\edit.exe` is running it can't be replaced; `set EDIT_OUT=build\edit-dev.exe`
+first builds and tests that exe instead.
+
+The end-to-end tests (`tests/ptydrive.cpp`) run `edit.exe` inside a Windows
+pseudo console, the same machinery Windows Terminal uses. They send real key
+and mouse events, rebuild the screen from what Edit draws (colours included),
+and check saved files byte for byte; every screen they capture ends up in
+`build\pty\snapshots.html`. They use their own `edit.ini` and a private
+clipboard, check at the end that your real settings were never touched, and
+borrow the real clipboard only if it holds plain text, putting it back after.
+The screenshots above come from the same run: `tests\readme-shots.ps1` turns
+them into PNGs.
+
+```
+src/platform/   the Windows console: keys, mouse, paste bursts, output,
+                clipboard, directory listing
+src/tv/         a Turbo Vision-style framework: screen, themes, menus,
+                dialogs and their controls, the file dialog, window layout
+src/editor/     text buffer, documents (files, undo, shared views, recovery),
+                the editor view, column blocks, search, syntax colouring
+src/app/        the application: desktop, menus, commands, keymap, edit.ini
+src/util/       UTF conversions and character widths, file patterns, INI
+tests/          unit tests, end-to-end tests, the screenshot script
+```

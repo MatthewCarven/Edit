@@ -1440,6 +1440,88 @@ int wmain(int argc, wchar_t** argv) {
     }
   }
 
+  // The README's screenshots: real code tiled side by side, a menu open in
+  // the classic theme and the Find dialog in the dark one. Each is written as
+  // a page of its own (build\pty\readme-*.html) for a browser to turn into a
+  // PNG; see tests\readme-shots.ps1.
+  std::printf("README screenshots\n");
+  {
+    r.writeFile(r.work / L"demo.cpp", R"cpp(// The desktop, in miniature.
+#include <cstdio>
+#include <string>
+#include <vector>
+
+struct Window {
+  std::string title;
+  int x, y, w, h;
+  bool zoomed = false;
+};
+
+int main() {
+  std::vector<Window> desk{{"NOTES.TXT", 0, 1, 40, 12},
+                           {"MAIN.CPP", 40, 1, 40, 12}};
+  for (const Window& win : desk) {
+    std::printf("%-10s %dx%d\n", win.title.c_str(), win.w, win.h);
+  }
+  /* F5 zooms a window, F6 goes to the next. */
+  return 0;
+}
+)cpp");
+    r.writeFile(r.work / L"words.py", R"py("""Count the words in a file, like wc -w."""
+import sys
+from collections import Counter
+
+
+def count_words(path):
+    with open(path, encoding="utf-8") as f:
+        words = f.read().split()
+    return Counter(w.lower() for w in words)
+
+
+if __name__ == "__main__":
+    top = count_words(sys.argv[1]).most_common(5)
+    for word, n in top:
+        print(f"{n:6}  {word}")
+    print("total", sum(n for _, n in top), True)
+)py");
+    const std::string head =
+        "<!doctype html><meta charset=\"utf-8\"><title>Edit</title><style>html,body{margin:0;background:#000}"
+        ".term{margin:0;font-family:'Cascadia Mono',Consolas,monospace;font-size:16px;line-height:1.15;"
+        "display:inline-block}</style>\n";
+    {
+      Pty p(120, 30);
+      if (r.launch(p, L"demo.cpp words.py")) {
+        r.keys(p, alt('W'), 200);
+        r.keys(p, press('T', 't'), 250);  // Tile
+        r.keys(p, key(VK_F6), 150);       // to demo.cpp
+        for (int i = 0; i < 14; ++i) p.send(key(VK_DOWN));  // to the for line
+        r.keys(p, key(VK_END), 150);      // just after its "{": the braces light up
+        r.keys(p, alt('S'), 250);         // the Search menu, dropped
+        r.check(p.term.contains("int main() {") && p.term.contains("words.py") && p.term.contains("Search again"),
+                "README shot (classic): both files tiled, Search menu open");
+        r.snap(p, "readme-classic");
+        std::ofstream(r.out / L"readme-classic.html", std::ios::binary) << head << p.term.html();
+        r.keys(p, key(VK_ESCAPE) + key(VK_ESCAPE), 150);
+        r.exitCleanly(p);
+      }
+    }
+    {
+      Pty p(120, 30);
+      if (r.launch(p, L"--theme=dark demo.cpp words.py")) {
+        r.keys(p, alt('W'), 200);
+        r.keys(p, press('T', 't'), 250);
+        r.keys(p, ctrl('F'), 250);
+        r.type(p, "count_words");
+        p.settle(200);
+        r.check(p.term.contains("Find Text") && p.term.contains("count_words"), "README shot (dark): Find dialog");
+        r.snap(p, "readme-dark");
+        std::ofstream(r.out / L"readme-dark.html", std::ios::binary) << head << p.term.html();
+        r.keys(p, key(VK_ESCAPE), 150);
+        r.exitCleanly(p);
+      }
+    }
+  }
+
   r.check(fs::exists(realIni, ec) == realExisted && (!realExisted || fs::last_write_time(realIni, ec) == realTime),
           "the real %APPDATA%\\Edit\\edit.ini was never touched");
   r.check(fs::exists(portableIni, ec) == portableExisted, "no edit.ini was left beside edit.exe");

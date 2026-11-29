@@ -14,7 +14,7 @@ Mark items `[x]` with the date and any notes when tried. Problems found go to TO
 Run it with:
 
 ```
-& "C:\Users\Admin\Desktop\-=Programming=-\CEdit Tui\build\edit.exe" notes.txt todo.txt
+build\edit.exe notes.txt todo.txt
 ```
 
 ## Do now (2 minutes, it decides key choices for M3)
