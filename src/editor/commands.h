@@ -83,9 +83,14 @@ enum class Cmd {
   OptionsEditor,
   OptionsColors,
   About,
-  Find,         // M3
-  Replace,      // M3
-  SearchAgain,  // M3
+  Find,
+  Replace,
+  SearchAgain,
+
+  // M3.
+  MatchBracket,
+  SetMark0, SetMark1, SetMark2, SetMark3, SetMark4, SetMark5, SetMark6, SetMark7, SetMark8, SetMark9,
+  GotoMark0, GotoMark1, GotoMark2, GotoMark3, GotoMark4, GotoMark5, GotoMark6, GotoMark7, GotoMark8, GotoMark9,
 };
 
 inline bool isMovement(Cmd c) { return c >= Cmd::CharLeft && c <= Cmd::GotoBlockEnd; }

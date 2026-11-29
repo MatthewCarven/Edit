@@ -31,6 +31,7 @@ class EditApp {
     int tabSize = 4;
     bool useTabs = false;
     bool autoIndent = true;
+    bool syntax = true;
   };
 
   // Screen.

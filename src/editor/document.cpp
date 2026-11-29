@@ -42,6 +42,7 @@ bool Document::load(const fs::path& p, std::u32string& error, bool& mixedEol) {
 
   DecodedText d = decodeText(bytes);
   buf.setText(d.text);
+  synValid = 0;
   encoding = d.encoding;
   eol = d.eol;
   mixedEol = d.mixedEol;
@@ -117,6 +118,7 @@ Pos Document::insert(Pos at, std::u32string_view text) {
   if (text.empty()) return at;
   if (inStep_) ensureStep();
   const Pos end = buf.insert(at, text);
+  synTouch(at.line);
   ++changes_;
   if (inStep_) {
     auto& ops = undo_.back().ops;
@@ -137,6 +139,7 @@ std::u32string Document::erase(Pos a, Pos b) {
   if (inStep_) ensureStep();
   std::u32string removed = buf.text(a, b);
   buf.erase(a, b);
+  synTouch(a.line);
   ++changes_;
   if (inStep_) {
     auto& ops = undo_.back().ops;
@@ -168,6 +171,7 @@ bool Document::undo(SelState& sel) {
   Step s = std::move(undo_.back());
   undo_.pop_back();
   for (auto it = s.ops.rbegin(); it != s.ops.rend(); ++it) {
+    synTouch(it->at.line);
     if (it->insert) {
       buf.erase(it->at, TextBuffer::endOf(it->at, it->text));
     } else {
@@ -186,6 +190,7 @@ bool Document::redo(SelState& sel) {
   Step s = std::move(redo_.back());
   redo_.pop_back();
   for (const Op& op : s.ops) {
+    synTouch(op.at.line);
     if (op.insert) {
       buf.insert(op.at, op.text);
     } else {

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <ctime>
 
+#include "editor/syntax.h"
 #include "tv/dialog.h"
 #include "tv/file_dialog.h"
 #include "tv/layout.h"
@@ -300,8 +301,11 @@ void EditApp::drawStatus(tv::ModalView* modal) {
   int room = w_ - 1;
   if (EditorView* ed = editor()) {
     const Document& d = ed->document();
-    const std::u32string right = std::u32string(ed->overwrite() ? U"OVR" : U"INS") + U" │ " + eolName(d.eol) +
-                                 U" │ " + encodingName(d.encoding) + U" ";
+    std::u32string right = std::u32string(ed->overwrite() ? U"OVR" : U"INS") + U" │ " + eolName(d.eol) + U" │ " +
+                           encodingName(d.encoding) + U" ";
+    if (const Language* lang = ed->syntax ? languageFor(d.path) : nullptr; lang && w_ >= 90) {
+      right = std::u32string(languageName(lang)) + U" │ " + right;
+    }
     const int rx = std::max(0, w_ - static_cast<int>(right.size()));
     screen_.text(rx, y, right, T.statusBar);
     room = rx - 2;
@@ -868,15 +872,16 @@ void EditApp::cmdAbout() {
 }
 
 void EditApp::optionsEditor() {
-  tv::Dialog d(*theme_, U"Editor Options", 50, 13);
+  tv::Dialog d(*theme_, U"Editor Options", 50, 14);
   auto* tab = d.add<tv::InputField>(tv::Rect{16, 2, 6, 1}, num(settings_.tabSize));
   d.add<tv::Label>(tv::Rect{3, 2, 12, 1}, U"~T~ab size", tab);
-  auto* boxes = d.add<tv::CheckBoxes>(tv::Rect{3, 4, 30, 2},
-                                      std::vector<std::u32string>{U"~U~se tab characters", U"~A~uto indent"});
-  boxes->values = {settings_.useTabs, settings_.autoIndent};
-  d.add<tv::StaticText>(tv::Rect{3, 7, 44, 1}, U"Applies to every window until Edit closes.");
-  d.add<tv::Button>(24, 9, U"O~K~", tv::kOk, true);
-  d.add<tv::Button>(36, 9, U"Cancel", tv::kCancel);
+  auto* boxes = d.add<tv::CheckBoxes>(
+      tv::Rect{3, 4, 30, 3},
+      std::vector<std::u32string>{U"~U~se tab characters", U"~A~uto indent", U"~S~yntax colouring"});
+  boxes->values = {settings_.useTabs, settings_.autoIndent, settings_.syntax};
+  d.add<tv::StaticText>(tv::Rect{3, 8, 44, 1}, U"Applies to every window.");
+  d.add<tv::Button>(24, 10, U"O~K~", tv::kOk, true);
+  d.add<tv::Button>(36, 10, U"Cancel", tv::kCancel);
   tab->hint = U" Columns per tab stop, 1 to 16   ~Tab~ Next field   ~Enter~ OK   ~Esc~ Cancel";
   boxes->hint = U" ~Space~ Tick or untick   ~↑↓~ Move   ~Enter~ OK   ~Esc~ Cancel";
   if (execModal(d) != tv::kOk) return;
@@ -892,6 +897,7 @@ void EditApp::optionsEditor() {
   }
   settings_.useTabs = boxes->values[0];
   settings_.autoIndent = boxes->values[1];
+  settings_.syntax = boxes->values[2];
   for (const auto& w : desk_.wins) applySettings(*w->view);
 }
 
@@ -917,6 +923,7 @@ void EditApp::applySettings(EditorView& v) const {
   v.tabSize = settings_.tabSize;
   v.useTabs = settings_.useTabs;
   v.autoIndent = settings_.autoIndent;
+  v.syntax = settings_.syntax;
 }
 
 void EditApp::updateTitle() {

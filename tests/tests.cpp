@@ -10,6 +10,7 @@
 
 #include "editor/document.h"
 #include "editor/search.h"
+#include "editor/syntax.h"
 #include "editor/text_buffer.h"
 #include "tv/layout.h"
 #include "util/utf.h"
@@ -327,6 +328,64 @@ static bool at(const SearchMatch& m, int l1, int c1, int l2, int c2) {
   return m.a.line == l1 && m.a.col == c1 && m.b.line == l2 && m.b.col == c2;
 }
 
+// Tokens as a string, one letter each: . text, K keyword, T type, C comment,
+// S string, N number, P preprocessor.
+static std::string toks(const std::vector<Tok>& t) {
+  std::string s;
+  for (Tok k : t) s.push_back(".KTCSNP"[static_cast<int>(k)]);
+  return s;
+}
+
+static void testSyntax() {
+  const Language* cpp = languageFor("x\\main.CPP");
+  CHECK(cpp != nullptr && std::u32string(languageName(cpp)) == U"C/C++");
+  CHECK(languageFor("notes.txt") == nullptr && std::u32string(languageName(nullptr)) == U"Text");
+  CHECK(languageFor("Makefile") != nullptr && languageFor(".gitignore") != nullptr);
+  std::vector<Tok> t;
+
+  CHECK(highlightLine(*cpp, U"int x = 42; // hi", 0, t) == 0);
+  CHECK(toks(t) == "TTT.....NN..CCCCC");
+  CHECK(highlightLine(*cpp, U"return \"a\\\"b\" + 'c';", 0, t) == 0);
+  CHECK(toks(t) == "KKKKKK.SSSSSS...SSS.");
+  CHECK(highlightLine(*cpp, U"#include <x> // y", 0, t) == 0);
+  CHECK(toks(t) == "PPPPPPPPPPPPPCCCC");
+  // A block comment carries over to the next line and ends there.
+  const std::uint8_t open = highlightLine(*cpp, U"a /* b", 0, t);
+  CHECK(open != 0 && toks(t) == "..CCCC");
+  CHECK(highlightLine(*cpp, U"c */ if", open, t) == 0);
+  CHECK(toks(t) == "CCCC.KK");
+  CHECK(highlightLine(*cpp, U"x1 0x1F 1e-5 .5", 0, t) == 0);
+  CHECK(toks(t) == "...NNNN.NNNN.NN");
+
+  const Language* py = languageFor("a.py");
+  const std::uint8_t tri = highlightLine(*py, U"s = \"\"\"doc", 0, t);
+  CHECK(tri != 0 && toks(t) == "....SSSSSS");
+  CHECK(highlightLine(*py, U"end\"\"\" # c", tri, t) == 0);
+  CHECK(toks(t) == "SSSSSS.CCC");
+  CHECK(highlightLine(*py, U"def f(self): return None", 0, t) == 0);
+  CHECK(toks(t) == "KKK...TTTT...KKKKKK.KKKK");
+
+  const Language* bat = languageFor("go.cmd");
+  CHECK(highlightLine(*bat, U"REM hello", 0, t) == 0 && toks(t) == "CCCCCCCCC");
+  CHECK(highlightLine(*bat, U"remark", 0, t) == 0 && toks(t) == "......");
+  CHECK(highlightLine(*bat, U"SET x=%PATH%", 0, t) == 0 && toks(t) == "KKK...TTTTTT");
+
+  const Language* ini = languageFor("edit.ini");
+  CHECK(highlightLine(*ini, U"[keys]", 0, t) == 0 && toks(t) == "KKKKKK");
+  CHECK(highlightLine(*ini, U"tab=4", 0, t) == 0 && toks(t) == "TTT.N");
+  CHECK(highlightLine(*ini, U"; note", 0, t) == 0 && toks(t) == "CCCCCC");
+
+  const Language* md = languageFor("README.md");
+  CHECK(highlightLine(*md, U"# Title", 0, t) == 0 && toks(t) == "KKKKKKK");
+  const std::uint8_t fence = highlightLine(*md, U"```", 0, t);
+  CHECK(fence != 0 && highlightLine(*md, U"code", fence, t) == fence && toks(t) == "SSSS");
+  CHECK(highlightLine(*md, U"```", fence, t) == 0);
+
+  const Language* xml = languageFor("a.xml");
+  CHECK(highlightLine(*xml, U"<a href=\"x\">&amp;</a>", 0, t) == 0);
+  CHECK(toks(t) == "KK.TTTT.SSSKNNNNNKKKK");
+}
+
 static void testSearch() {
   TextBuffer b;
   b.setText(U"Hello world\nhello again\nHELLO");
@@ -436,6 +495,7 @@ int main() {
   testEmptyStepLeavesNoTrace();
   testFileRoundTrip();
   testSearch();
+  testSyntax();
   testWildcards();
   testTileAndCascade();
   testFitAndClamp();

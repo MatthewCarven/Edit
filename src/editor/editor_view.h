@@ -54,6 +54,7 @@ class EditorView : public tv::View {
   int tabSize = 4;
   bool useTabs = false;
   bool autoIndent = true;
+  bool syntax = true;  // colour the text by its language
   int windowNumber = 1;
   bool active = true;
   bool zoomed = false;    // shows the restore icon instead of the zoom icon
@@ -87,6 +88,9 @@ class EditorView : public tv::View {
   void moveLines(int dir);
   void clampMarks();
 
+  bool bracketPair(Pos& a, Pos& b) const;  // the bracket at/before the cursor and its match
+  bool findMatch(Pos at, Pos& match) const;
+
   void vScrollClick(int y);
   void hScrollClick(int x);
 
@@ -103,6 +107,9 @@ class EditorView : public tv::View {
   EditKind lastEditKind_ = EditKind::Other;
   Pos lastEditPos_{-1, -1};
   char32_t lastTyped_ = 0;
+
+  Pos marks_[10]{};
+  bool markSet_[10]{};
 
   bool dragging_ = false;
   int dragMode_ = 1;  // 1 chars, 2 words, 3 lines

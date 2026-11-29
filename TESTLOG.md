@@ -68,4 +68,17 @@ do something to the terminal instead:
 
 ## M3: power editing
 
-(Added as features land.)
+- [ ] Ctrl+F: find a word; Ctrl+L finds the next; at the end it goes round to the start
+- [ ] Find options: Case sensitive, Whole words only, Backward, Entire scope
+- [ ] Select several lines, Ctrl+F with "Selected text": only finds inside the selection
+- [ ] Regular expression find, e.g. `\d+` or `^#`
+- [ ] Ctrl+H Replace with prompts: Yes / No / All / Cancel; the prompt doesn't cover the text
+- [ ] Replace > Change all, then one Ctrl+Z undoes all of it
+- [ ] Regex replace with groups: find `(\w+)=(\w+)`, replace with `$2=$1`
+- [ ] Borland keys: Ctrl+Q F (find), Ctrl+Q A (replace)
+- [ ] Syntax colours on your own files: C/C++, C#, Python, JS/TS, JSON, .cmd, .ps1, .md,
+      .ini, XML/HTML. Long block comments and Python """ strings colour right after scrolling
+- [ ] Options > Editor > Syntax colouring off and on
+- [ ] Both themes with syntax colours: are they readable?
+- [ ] Bracket matching: cursor next to ( [ { or ) ] }: the pair lights up; Ctrl+] jumps (or Ctrl+Q [)
+- [ ] Bookmarks: Ctrl+K 1 sets, move away, Ctrl+Q 1 comes back; they follow inserted lines

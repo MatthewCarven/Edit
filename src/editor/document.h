@@ -9,6 +9,8 @@
 
 #include "editor/text_buffer.h"
 
+struct Language;  // editor/syntax.h
+
 // What kind of edit a step is. Consecutive Typing, Backspace or Delete edits
 // at the same spot merge into one undo step.
 enum class EditKind { Other, Typing, Backspace, Delete, Paste };
@@ -53,6 +55,16 @@ class Document {
 
   // Increments on every change to the text, including undo and redo.
   std::uint64_t changeCount() const { return changes_; }
+
+  // Syntax colouring cache, filled in by the views as they draw: the lexer
+  // state at the start of each line. Entries [0, synValid] are up to date;
+  // every change marks the lines after it stale.
+  const Language* synLang = nullptr;
+  std::vector<std::uint8_t> synState{0};
+  int synValid = 0;
+  void synTouch(int line) {
+    if (line < synValid) synValid = line < 0 ? 0 : line;
+  }
 
  private:
   struct Op {

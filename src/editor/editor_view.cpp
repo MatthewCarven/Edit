@@ -1,5 +1,7 @@
 #include "editor/editor_view.h"
 
+#include "editor/syntax.h"
+
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -50,6 +52,7 @@ void EditorView::setDocument(Document* doc) {
   cur_ = anchor_ = {};
   blockB_ = blockE_ = {};
   blockBSet_ = blockESet_ = blockShown_ = false;
+  for (bool& m : markSet_) m = false;
   top_ = left_ = 0;
   prefVx_ = -1;
   lastEditKind_ = EditKind::Other;
@@ -224,6 +227,7 @@ Pos EditorView::ins(Pos at, std::u32string_view text) {
   const Pos end = doc_->insert(at, text);
   adjustForInsert(blockB_, at, end);
   adjustForInsert(blockE_, at, end);
+  for (Pos& m : marks_) adjustForInsert(m, at, end);
   return end;
 }
 
@@ -234,6 +238,7 @@ void EditorView::del(Pos a, Pos b) {
   doc_->erase(a, b);
   adjustForErase(blockB_, a, b);
   adjustForErase(blockE_, a, b);
+  for (Pos& m : marks_) adjustForErase(m, a, b);
 }
 
 void EditorView::deleteSelection() {
@@ -360,6 +365,32 @@ bool EditorView::exec(Cmd c, bool extend) {
   const int count = b.lineCount();
   const int line = cur_.line;
   const int len = b.lineLength(line);
+
+  if (c >= Cmd::SetMark0 && c <= Cmd::SetMark9) {
+    const int n = static_cast<int>(c) - static_cast<int>(Cmd::SetMark0);
+    marks_[n] = cur_;
+    markSet_[n] = true;
+    message(U"Bookmark " + num(n) + U" set: Ctrl+Q " + num(n) + U" comes back here");
+    return true;
+  }
+  if (c >= Cmd::GotoMark0 && c <= Cmd::GotoMark9) {
+    const int n = static_cast<int>(c) - static_cast<int>(Cmd::GotoMark0);
+    if (!markSet_[n]) {
+      message(U"Bookmark " + num(n) + U" isn't set (Ctrl+K " + num(n) + U" sets it)", true);
+      return true;
+    }
+    moveTo(marks_[n], extend);
+    return true;
+  }
+  if (c == Cmd::MatchBracket) {
+    Pos a, m;
+    if (!bracketPair(a, m)) {
+      message(U"No matching bracket here", true);
+      return true;
+    }
+    moveTo(m, extend);
+    return true;
+  }
 
   switch (c) {
     // --- movement ---
@@ -725,6 +756,68 @@ bool EditorView::exec(Cmd c, bool extend) {
   }
 }
 
+// --- brackets ---
+
+namespace {
+int bracketDir(char32_t c, char32_t& other) {
+  switch (c) {
+    case U'(': other = U')'; return 1;
+    case U'[': other = U']'; return 1;
+    case U'{': other = U'}'; return 1;
+    case U')': other = U'('; return -1;
+    case U']': other = U'['; return -1;
+    case U'}': other = U'{'; return -1;
+    default: return 0;
+  }
+}
+}  // namespace
+
+bool EditorView::findMatch(Pos at, Pos& match) const {
+  const TextBuffer& b = doc_->buf;
+  if (at.col >= b.lineLength(at.line)) return false;
+  const char32_t c = b.line(at.line)[static_cast<std::size_t>(at.col)];
+  char32_t other = 0;
+  const int dir = bracketDir(c, other);
+  if (!dir) return false;
+  int depth = 0;
+  int budget = 500000;  // characters to look through before giving up
+  Pos p = at;
+  for (;;) {
+    const char32_t d = b.line(p.line)[static_cast<std::size_t>(p.col)];
+    if (d == c) ++depth;
+    if (d == other && --depth == 0) {
+      match = p;
+      return true;
+    }
+    if (--budget <= 0) return false;
+    if (dir > 0) {
+      if (++p.col >= b.lineLength(p.line)) {
+        do {
+          if (++p.line >= b.lineCount()) return false;
+        } while (b.lineLength(p.line) == 0);
+        p.col = 0;
+      }
+    } else if (--p.col < 0) {
+      do {
+        if (--p.line < 0) return false;
+      } while (b.lineLength(p.line) == 0);
+      p.col = b.lineLength(p.line) - 1;
+    }
+  }
+}
+
+bool EditorView::bracketPair(Pos& a, Pos& b) const {
+  if (findMatch(cur_, b)) {
+    a = cur_;
+    return true;
+  }
+  if (cur_.col > 0 && findMatch({cur_.line, cur_.col - 1}, b)) {
+    a = {cur_.line, cur_.col - 1};
+    return true;
+  }
+  return false;
+}
+
 // --- Find and Replace ---
 
 std::u32string EditorView::singleLineSelection() const {
@@ -942,6 +1035,40 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
     return (sel && p >= sa && p < se) || (blk && p >= blockB_ && p < blockE_);
   };
 
+  // Syntax colouring: bring the cached line-start states up to the last
+  // visible line, then colour each visible line from its state.
+  const Language* lang = syntax ? languageFor(doc_->path) : nullptr;
+  if (lang) {
+    Document& d = *doc_;
+    if (d.synLang != lang) {
+      d.synLang = lang;
+      d.synValid = 0;
+    }
+    d.synState.resize(static_cast<std::size_t>(b.lineCount()) + 1, 0);
+    d.synState[0] = 0;
+    const int last = std::min(b.lineCount() - 1, top_ + t.h - 1);
+    std::vector<Tok> scratch;
+    for (int li = d.synValid; li < last; ++li) {
+      d.synState[static_cast<std::size_t>(li) + 1] =
+          highlightLine(*lang, b.line(li), d.synState[static_cast<std::size_t>(li)], scratch);
+    }
+    d.synValid = std::max(d.synValid, last);
+  }
+  auto tokenAttr = [&T](Tok k) {
+    switch (k) {
+      case Tok::Keyword: return T.synKeyword;
+      case Tok::Type: return T.synType;
+      case Tok::Comment: return T.synComment;
+      case Tok::String: return T.synString;
+      case Tok::Number: return T.synNumber;
+      case Tok::Preproc: return T.synPreproc;
+      default: return T.text;
+    }
+  };
+  Pos brA{-1, -1}, brB{-1, -1};
+  if (active) bracketPair(brA, brB);
+  std::vector<Tok> toks;
+
   int widest = 0;
   const tv::Rect outerClip = sb.clip();
   sb.setClip(t.intersect(outerClip));
@@ -950,6 +1077,11 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
     if (li >= b.lineCount()) break;
     const std::u32string& s = b.line(li);
     const int y = t.y + row;
+    if (lang) {
+      highlightLine(*lang, s, doc_->synState[static_cast<std::size_t>(li)], toks);
+    } else {
+      toks.clear();
+    }
     int vx = 0;
     for (int i = 0; i <= static_cast<int>(s.size()); ++i) {
       const Pos p{li, i};
@@ -961,7 +1093,14 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
       const char32_t ch = s[static_cast<std::size_t>(i)];
       const int w = ch == U'\t' ? tabSize - vx % tabSize : 1;
       if (vx + w > left_ && vx - left_ < t.w) {
-        const tv::Attr a = selected(p) ? T.selected : T.text;
+        tv::Attr a = T.text;
+        if (selected(p)) {
+          a = T.selected;
+        } else if (p == brA || p == brB) {
+          a = T.bracket;
+        } else if (i < static_cast<int>(toks.size())) {
+          a = tokenAttr(toks[static_cast<std::size_t>(i)]);
+        }
         for (int k = 0; k < w; ++k) sb.put(t.x + vx + k - left_, y, ch == U'\t' ? U' ' : ch, a);
       }
       vx += w;

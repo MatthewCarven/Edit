@@ -1015,6 +1015,50 @@ int wmain(int argc, wchar_t** argv) {
     }
   }
 
+  // 14. Syntax colours, the on/off option, bracket matching, bookmarks.
+  std::printf("syntax colours, brackets, bookmarks\n");
+  {
+    const fs::path f = r.work / L"hello.cpp";
+    r.writeFile(f, "#include <stdio.h>\r\nint main() {\r\n  // greet\r\n  return printf(\"hi\");\r\n}\r\n");
+    Pty p(100, 30);
+    if (r.launch(p, L"hello.cpp")) {
+      // Text starts at column 1, row 2. Borland C++ 3.1 colours on blue.
+      r.check(p.term.at(1, 2).fg == 0x55FF55, "#include is preprocessor green");
+      r.check(p.term.at(1, 3).fg == 0xFFFFFF && p.term.at(5, 3).fg == 0xFFFF55, "int is white, main stays yellow");
+      r.check(p.term.at(3, 4).fg == 0xAAAAAA, "the comment is grey");
+      r.check(p.term.at(3, 5).fg == 0xFFFFFF && p.term.at(17, 5).fg == 0x55FFFF, "return is white, the string cyan");
+      r.check(p.term.contains("C/C++"), "the status line names the language");
+      r.snap(p, "14-syntax-cpp");
+      r.keys(p, alt('O') + press('E', 'e'), 250);
+      r.keys(p, alt('S'), 100);
+      r.keys(p, key(VK_RETURN), 250);
+      r.check(p.term.at(1, 2).fg == 0xFFFF55, "Options > Editor turns colouring off");
+      r.keys(p, alt('O') + press('E', 'e'), 250);
+      r.keys(p, alt('S'), 100);
+      r.keys(p, key(VK_RETURN), 250);
+      r.check(p.term.at(1, 2).fg == 0x55FF55, "and back on");
+
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_DOWN) + key(VK_END), 200);  // just after the {
+      r.check(p.term.at(12, 3).bg == 0x555555 && p.term.at(1, 6).bg == 0x555555, "the { and its } are highlighted");
+      r.keys(p, press(VK_OEM_6, 0x1D, kCtrl), 150);  // Ctrl+]
+      r.type(p, "x");
+
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_DOWN) + key(VK_DOWN), 150);
+      r.keys(p, ctrl('K') + press('2', '2'), 200);
+      r.check(p.term.contains("Bookmark 2 set"), "Ctrl+K 2 sets a bookmark");
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_RETURN), 150);  // a new first line pushes it down
+      r.keys(p, press(VK_END, 0, kCtrl), 100);
+      r.keys(p, ctrl('Q') + press('2', '2'), 200);
+      r.type(p, "Z");
+      r.keys(p, ctrl('Q') + press('5', '5'), 200);
+      r.check(p.term.contains("Bookmark 5 isn't set"), "an unset bookmark says so");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "\r\n#include <stdio.h>\r\nint main() {\r\nZ  // greet\r\n  return printf(\"hi\");\r\nx}\r\n",
+              "Ctrl+] jumped to the }, and the bookmark followed its line down");
+      r.exitCleanly(p);
+    }
+  }
+
   std::ofstream html(r.out / L"snapshots.html", std::ios::binary);
   html << "<!doctype html><meta charset=\"utf-8\"><title>Edit snapshots</title>"
           "<style>body{background:#222;color:#ddd;font-family:sans-serif}"

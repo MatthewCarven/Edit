@@ -19,6 +19,8 @@ struct Theme {
   Attr frameActive, framePassive, frameIcon, title;
   Attr frameDrag;  // a window being moved or resized
   Attr text, selected;
+  Attr synKeyword, synType, synComment, synString, synNumber, synPreproc;  // syntax colouring
+  Attr bracket;  // the bracket matching the one at the cursor
   Attr scrollBar, scrollThumb;
 
   Attr dlgFrame, dlgTitle, dlgText, dlgHot, dlgIcon;

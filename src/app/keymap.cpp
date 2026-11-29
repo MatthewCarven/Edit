@@ -81,6 +81,7 @@ Keymap::Keymap() {
   bind(main_, 'F', C, Cmd::Find);
   bind(main_, 'H', C, Cmd::Replace);
   bind(main_, 'L', C, Cmd::SearchAgain);
+  bind(main_, ']', C, Cmd::MatchBracket);
 
   // Ctrl+K: blocks.
   bind(ctrlK_, 'B', N, Cmd::BlockBegin);
@@ -107,6 +108,14 @@ Keymap::Keymap() {
   bind(ctrlQ_, 'Y', N, Cmd::DelToEol);
   bind(ctrlQ_, 'F', N, Cmd::Find);
   bind(ctrlQ_, 'A', N, Cmd::Replace);
+  bind(ctrlQ_, '[', N, Cmd::MatchBracket);
+  bind(ctrlQ_, ']', N, Cmd::MatchBracket);
+
+  // Bookmarks: Ctrl+K 0-9 sets one, Ctrl+Q 0-9 goes back to it.
+  for (int i = 0; i < 10; ++i) {
+    bind(ctrlK_, static_cast<std::uint16_t>('0' + i), N, static_cast<Cmd>(static_cast<int>(Cmd::SetMark0) + i));
+    bind(ctrlQ_, static_cast<std::uint16_t>('0' + i), N, static_cast<Cmd>(static_cast<int>(Cmd::GotoMark0) + i));
+  }
 }
 
 bool Keymap::isPrefix(const KeyEvent& k, Prefix& p) const {
@@ -128,7 +137,7 @@ Cmd Keymap::lookup(const KeyEvent& k, Prefix prefix, bool& extend) const {
     // The second key of a chord works with or without Ctrl: ^K B = ^K ^B.
     std::uint16_t code = k.code;
     if (code == 0 && k.ch >= U'a' && k.ch <= U'z') code = static_cast<std::uint16_t>(k.ch - 32);
-    if (code == 0 && k.ch >= U'A' && k.ch <= U'Z') code = static_cast<std::uint16_t>(k.ch);
+    if (code == 0 && k.ch > U' ' && k.ch < 0x7F) code = static_cast<std::uint16_t>(k.ch);  // digits, [ ]
     const Map& m = prefix == Prefix::CtrlK ? ctrlK_ : ctrlQ_;
     const auto it = m.find(key(code, ModNone));
     return it == m.end() ? Cmd::None : it->second;
