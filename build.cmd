@@ -30,7 +30,7 @@ if /i "%MODE%"=="debug" (
   set "OPT=/O2 /MT /DNDEBUG"
 )
 
-set "CORE=src\util\utf.cpp src\util\wildcard.cpp src\editor\text_buffer.cpp src\editor\document.cpp src\editor\search.cpp src\editor\syntax.cpp src\tv\layout.cpp src\app\keymap.cpp"
+set "CORE=src\util\utf.cpp src\util\wildcard.cpp src\editor\text_buffer.cpp src\editor\document.cpp src\editor\search.cpp src\editor\syntax.cpp src\tv\layout.cpp src\app\keymap.cpp src\util\ini.cpp src\app\config.cpp"
 set "UI=src\tv\screen.cpp src\tv\theme.cpp src\tv\dialogs.cpp src\tv\dialog.cpp src\tv\menu.cpp src\tv\file_dialog.cpp src\platform\console_win32.cpp src\editor\editor_view.cpp src\app\desktop.cpp src\app\edit_app.cpp src\app\search_cmds.cpp src\main.cpp"
 set "LIBS=user32.lib"
 

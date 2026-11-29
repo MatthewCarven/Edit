@@ -14,7 +14,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr const char* kVersion = "Edit 0.2 (M2)";
+constexpr const char* kVersion = "Edit 0.3 (M3 part 1)";
+constexpr int kRecentBase = 1000;  // menu command numbers for the recent files
 
 std::u32string num(long long n) { return utf::u32(std::to_string(n)); }
 
@@ -38,6 +39,14 @@ std::vector<std::u32string> helpLines() {
       "   ~F3~  ~Ctrl+O~            Open (in a new window)",
       "   ~Ctrl+N~                New file",
       "   ~Alt+X~                 Exit",
+      "   File menu: the last nine files you opened",
+      "",
+      " ~Search~",
+      "   ~Ctrl+F~  ~Ctrl+Q F~      Find: plain text or a regular expression",
+      "   ~Ctrl+H~  ~Ctrl+Q A~      Replace (asks at each match, or Change all)",
+      "   ~Ctrl+L~                Search again",
+      "   ~Ctrl+K 0-9~            Set a bookmark; ~Ctrl+Q 0-9~ goes back to it",
+      "   ~Ctrl+]~  ~Ctrl+Q [~      Jump to the matching bracket",
       "",
       " ~Moving~",
       "   ~Arrows~  ~Home~  ~End~  ~PgUp~  ~PgDn~",
@@ -91,6 +100,10 @@ std::vector<std::u32string> helpLines() {
       "   In the file dialog, Enter on a folder goes into it, and a pattern",
       "   such as *.txt in the name field filters the list.",
       "",
+      " ~Settings~ (Options, theme, recent files) are kept in edit.ini, in",
+      " %APPDATA%\\Edit. Its [keys] section changes keys, e.g. F3 = SearchAgain;",
+      " the file lists every command name.",
+      "",
       " ~Windows Terminal~ pastes by itself on Ctrl+V and Shift+Ins.",
       " Edit recognises that and inserts it as one paste (one Undo).",
       "",
@@ -109,6 +122,7 @@ void printUsage() {
       "\n"
       "  --theme=classic   Borland blue (the default)\n"
       "  --theme=dark      dark theme\n"
+      "  --config=FILE     use FILE for settings instead of edit.ini\n"
       "  --version         print the version\n"
       "  --help            this text\n"
       "\n"
@@ -205,6 +219,7 @@ class SizeMoveView : public tv::ModalView {
 
 int EditApp::run(const std::vector<std::wstring>& args) {
   std::vector<fs::path> files;
+  bool themeFromArgs = false;
   for (const std::wstring& a : args) {
     if (a == L"--help" || a == L"-h" || a == L"/?" || a == L"-?") {
       printUsage();
@@ -216,8 +231,12 @@ int EditApp::run(const std::vector<std::wstring>& args) {
     }
     if (a == L"--theme=dark" || a == L"--dark") {
       theme_ = &tv::darkTheme();
+      themeFromArgs = true;
     } else if (a == L"--theme=classic") {
       theme_ = &tv::classicTheme();
+      themeFromArgs = true;
+    } else if (a.rfind(L"--config=", 0) == 0) {
+      configPath_ = fs::path(a.substr(9));
     } else if (a.rfind(L"--", 0) == 0) {
       std::fprintf(stderr, "edit: unknown option %ls (try --help)\n", a.c_str());
       return 2;
@@ -236,8 +255,11 @@ int EditApp::run(const std::vector<std::wstring>& args) {
 
   buildMenus();
   layout();
+  loadConfig(themeFromArgs);
+  const std::u32string configNote = msg_;
   for (const fs::path& f : files) openFile(f);
   if (desk_.empty()) cmdNew();
+  if (!configNote.empty()) showMessage(configNote, true);  // a problem in edit.ini outranks "Read 10 lines"
   updateTitle();
 
   while (!quit_) {
@@ -503,8 +525,7 @@ void EditApp::buildMenus() {
             item(U"~S~ave", U"F2", Cmd::Save, U"Save the file in the active window"),
             item(U"Save ~a~s...", U"F12", Cmd::SaveAs, U"Save the active file under a new name"),
             item(U"Save a~l~l", U"", Cmd::SaveAll, U"Save every modified file"), sep,
-            item(U"~C~lose", U"Alt+F3", Cmd::Close, U"Close the active window"), sep,
-            item(U"E~x~it", U"Alt+X", Cmd::Exit, U"Leave Edit (it asks about unsaved files)")}},
+            item(U"~C~lose", U"Alt+F3", Cmd::Close, U"Close the active window")}},
       Menu{U"~E~dit",
            {item(U"~U~ndo", U"Ctrl+Z", Cmd::Undo, U"Undo the last change"),
             item(U"~R~edo", U"Ctrl+Y", Cmd::Redo, U"Redo what Undo took back"), sep,
@@ -538,7 +559,30 @@ void EditApp::buildMenus() {
   };
 }
 
+std::vector<tv::MenuItem> EditApp::fileMenuItems() const {
+  // The fixed items, then the recent files, then Exit.
+  std::vector<tv::MenuItem> items = menuBar_.menus[0].items;
+  while (!items.empty() && (items.back().label.empty() || items.back().command >= kRecentBase ||
+                            items.back().command == static_cast<int>(Cmd::Exit))) {
+    items.pop_back();
+  }
+  if (!config_.recent.empty()) items.push_back({});
+  for (std::size_t i = 0; i < config_.recent.size(); ++i) {
+    const fs::path& f = config_.recent[i];
+    tv::MenuItem it;
+    it.label = U"~" + num(static_cast<long long>(i) + 1) + U"~ " + f.filename().u32string();
+    it.key = tv::shortenPath(f.parent_path().u32string(), 28);
+    it.command = kRecentBase + static_cast<int>(i);
+    it.help = U"Open " + f.u32string();
+    items.push_back(it);
+  }
+  items.push_back({});
+  items.push_back({U"E~x~it", U"Alt+X", cmdId(Cmd::Exit), U"Leave Edit (it asks about unsaved files)", true});
+  return items;
+}
+
 void EditApp::updateMenus() {
+  menuBar_.menus[0].items = fileMenuItems();
   EditorView* ed = editor();
   bool anyModified = false;
   for (const auto& w : desk_.wins) anyModified |= w->doc->modified();
@@ -580,7 +624,13 @@ void EditApp::openMenu(int menu, bool dropped) {
   updateMenus();
   tv::MenuView v(menuBar_, *theme_, menu, dropped);
   execModal(v);
-  if (v.command) {
+  if (v.command >= kRecentBase) {
+    const std::size_t i = static_cast<std::size_t>(v.command - kRecentBase);
+    if (i < config_.recent.size()) {
+      const fs::path f = config_.recent[i];
+      openFile(f);
+    }
+  } else if (v.command) {
     command(static_cast<Cmd>(v.command), false);
   } else if (v.forward.type == tv::EventType::Key) {
     handleKey(v.forward.key);
@@ -747,6 +797,7 @@ bool EditApp::openFile(const fs::path& p) {
   } else {
     newWindow(std::move(d));
   }
+  noteRecent(abs);
   showMessage(message);
   updateTitle();
   return true;
@@ -759,6 +810,7 @@ bool EditApp::saveTo(EditWindow* w, const fs::path& p) {
     errorBox(err);
     return false;
   }
+  noteRecent(p);
   if (fellBack) {
     showMessage(U"Saved as UTF-8: the text now has characters Windows-1252 can't hold");
   } else {
@@ -873,12 +925,12 @@ void EditApp::cmdAbout() {
 
 void EditApp::optionsEditor() {
   tv::Dialog d(*theme_, U"Editor Options", 50, 14);
-  auto* tab = d.add<tv::InputField>(tv::Rect{16, 2, 6, 1}, num(settings_.tabSize));
+  auto* tab = d.add<tv::InputField>(tv::Rect{16, 2, 6, 1}, num(config_.tabSize));
   d.add<tv::Label>(tv::Rect{3, 2, 12, 1}, U"~T~ab size", tab);
   auto* boxes = d.add<tv::CheckBoxes>(
       tv::Rect{3, 4, 30, 3},
       std::vector<std::u32string>{U"~U~se tab characters", U"~A~uto indent", U"~S~yntax colouring"});
-  boxes->values = {settings_.useTabs, settings_.autoIndent, settings_.syntax};
+  boxes->values = {config_.useTabs, config_.autoIndent, config_.syntax};
   d.add<tv::StaticText>(tv::Rect{3, 8, 44, 1}, U"Applies to every window.");
   d.add<tv::Button>(24, 10, U"O~K~", tv::kOk, true);
   d.add<tv::Button>(36, 10, U"Cancel", tv::kCancel);
@@ -891,14 +943,15 @@ void EditApp::optionsEditor() {
     if (c >= U'0' && c <= U'9' && n < 1000) n = n * 10 + static_cast<int>(c - U'0');
   }
   if (n < 1 || n > 16) {
-    showMessage(U"Tab size must be 1 to 16; it stays at " + num(settings_.tabSize), true);
+    showMessage(U"Tab size must be 1 to 16; it stays at " + num(config_.tabSize), true);
   } else {
-    settings_.tabSize = n;
+    config_.tabSize = n;
   }
-  settings_.useTabs = boxes->values[0];
-  settings_.autoIndent = boxes->values[1];
-  settings_.syntax = boxes->values[2];
+  config_.useTabs = boxes->values[0];
+  config_.autoIndent = boxes->values[1];
+  config_.syntax = boxes->values[2];
   for (const auto& w : desk_.wins) applySettings(*w->view);
+  saveConfig();
 }
 
 void EditApp::optionsColors() {
@@ -912,6 +965,8 @@ void EditApp::optionsColors() {
   radio->hint = U" ~↑↓~ Choose a theme   ~Enter~ OK   ~Esc~ Cancel";
   if (execModal(d) != tv::kOk) return;
   applyTheme(radio->value == 1 ? &tv::darkTheme() : &tv::classicTheme());
+  config_.theme = radio->value == 1 ? U"dark" : U"classic";
+  saveConfig();
 }
 
 void EditApp::applyTheme(const tv::Theme* t) {
@@ -919,11 +974,41 @@ void EditApp::applyTheme(const tv::Theme* t) {
   for (const auto& w : desk_.wins) w->view->setTheme(t);
 }
 
+void EditApp::loadConfig(bool themeFromArgs) {
+  if (configPath_.empty()) configPath_ = plat::configPath();
+  std::u32string err;
+  std::vector<std::u32string> warnings;
+  if (!config_.load(configPath_, err, warnings)) warnings.push_back(err);
+  if (!themeFromArgs) theme_ = config_.theme == U"dark" ? &tv::darkTheme() : &tv::classicTheme();
+  for (const auto& [key, cmd] : config_.keys) {
+    std::u32string why;
+    if (!keymap_.rebind(key, cmd, why)) warnings.push_back(key + U" = " + cmd + U": " + why);
+  }
+  if (!warnings.empty()) {
+    showMessage(U"edit.ini: " + warnings.front() + (warnings.size() > 1 ? U" (and more)" : U""), true);
+  }
+}
+
+void EditApp::saveConfig() {
+  std::u32string err;
+  if (config_.save(configPath_, err)) {
+    configSaveFailed_ = false;
+  } else if (!configSaveFailed_) {
+    configSaveFailed_ = true;
+    showMessage(err + U": settings won't be kept", true);
+  }
+}
+
+void EditApp::noteRecent(const fs::path& p) {
+  config_.addRecent(p);
+  saveConfig();
+}
+
 void EditApp::applySettings(EditorView& v) const {
-  v.tabSize = settings_.tabSize;
-  v.useTabs = settings_.useTabs;
-  v.autoIndent = settings_.autoIndent;
-  v.syntax = settings_.syntax;
+  v.tabSize = config_.tabSize;
+  v.useTabs = config_.useTabs;
+  v.autoIndent = config_.autoIndent;
+  v.syntax = config_.syntax;
 }
 
 void EditApp::updateTitle() {

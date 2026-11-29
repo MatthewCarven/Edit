@@ -508,7 +508,11 @@ struct Runner {
 
   void writeFile(const fs::path& f, const std::string& bytes) { std::ofstream(f, std::ios::binary) << bytes; }
 
-  bool launch(Pty& p, const std::wstring& args) {
+  // Each run starts from no edit.ini (the tests point EDIT_INI at work\edit.ini,
+  // never at the real one) unless keepConfig carries the last run's settings on.
+  bool launch(Pty& p, const std::wstring& args, bool keepConfig = false) {
+    std::error_code ec;
+    if (!keepConfig) fs::remove(work / L"edit.ini", ec);
     const std::wstring cl = L"\"" + exe.wstring() + L"\" " + args;
     if (!p.start(cl, work)) {
       std::printf("  FAIL: couldn't start %ls\n", cl.c_str());
@@ -581,6 +585,18 @@ int wmain(int argc, wchar_t** argv) {
   std::error_code ec;
   fs::remove_all(r.work, ec);
   fs::create_directories(r.work);
+  // Edit keeps settings in edit.ini; the tests must never touch the real one.
+  SetEnvironmentVariableW(L"EDIT_INI", (r.work / L"edit.ini").c_str());
+  fs::path realIni;
+  {
+    wchar_t buf[MAX_PATH];
+    const DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) realIni = fs::path(std::wstring(buf, n)) / L"Edit" / L"edit.ini";
+  }
+  const bool realExisted = !realIni.empty() && fs::exists(realIni, ec);
+  const fs::file_time_type realTime = realExisted ? fs::last_write_time(realIni, ec) : fs::file_time_type{};
+  const fs::path portableIni = r.exe.parent_path() / L"edit.ini";
+  const bool portableExisted = fs::exists(portableIni, ec);
 
   // 1. A new file: typing, auto-indent, save, the frame and status line.
   std::printf("new file, typing, auto-indent, save\n");
@@ -684,9 +700,9 @@ int wmain(int argc, wchar_t** argv) {
       r.keys(p, key(VK_F1), 250);
       r.snap(p, "04-help-dark");
       r.check(p.term.contains("Save as"), "help shows the key list");
-      r.check(!p.term.contains("Borland blocks"), "the end of the help is below the first page");
+      r.check(!p.term.contains("closes this window"), "the end of the help is below the first page");
       r.keys(p, key(VK_END), 200);
-      r.check(p.term.contains("Borland blocks"), "End scrolls the help to its end");
+      r.check(p.term.contains("closes this window"), "End scrolls the help to its end");
       r.keys(p, key(VK_ESCAPE), 250);
       r.keys(p, alt('X'), 250);
       r.snap(p, "05-save-prompt-dark");
@@ -1058,6 +1074,59 @@ int wmain(int argc, wchar_t** argv) {
       r.exitCleanly(p);
     }
   }
+
+  // 15. edit.ini: Options are kept, [keys] overrides apply, recent files.
+  std::printf("edit.ini: settings kept, key overrides, recent files\n");
+  {
+    const fs::path ini = r.work / L"edit.ini";
+    const fs::path f = r.work / L"keys.txt";
+    r.writeFile(f, "ab ab\r\n");
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"keys.txt")) {
+        r.keys(p, alt('O') + press('C', 'c'), 250);
+        r.keys(p, key(VK_DOWN) + key(VK_RETURN), 300);
+        const std::string text = r.readFile(ini);
+        r.check(text.find("theme = dark") != std::string::npos, "choosing Dark is saved to edit.ini");
+        r.check(text.find("keys.txt") != std::string::npos, "the opened file is in its recent list");
+        r.exitCleanly(p);
+      }
+    }
+    // Key overrides added by hand, as a person would.
+    r.writeFile(ini, r.readFile(ini) + "\r\n[keys]\r\nF3 = SearchAgain\r\nCtrl+K X = Exit\r\nF9 = Bogus\r\n");
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"keys.txt", /*keepConfig*/ true)) {
+        r.check(p.term.at(10, 5).bg == 0x1E1E1E, "the theme comes back from edit.ini");
+        r.check(p.term.contains("Bogus"), "a bad line in edit.ini is reported");
+        r.keys(p, ctrl('F'), 250);
+        r.type(p, "ab");
+        r.keys(p, key(VK_RETURN), 250);
+        r.keys(p, key(VK_F3), 200);  // rebound to Search again
+        r.type(p, "X");
+        r.keys(p, ctrl('S'), 300);
+        r.check(r.readFile(f) == "ab X\r\n", "F3 = SearchAgain from edit.ini works");
+        p.send(ctrl('K') + press('X', 'x'));
+        DWORD code = 1234;
+        r.check(p.waitExit(3000, code) && code == 0, "Ctrl+K X = Exit from edit.ini works");
+      }
+    }
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"", /*keepConfig*/ true)) {
+        r.keys(p, alt('F'), 250);
+        r.check(p.term.contains("1 keys.txt"), "the File menu lists recent files");
+        r.snap(p, "15-recent-files");
+        r.keys(p, press('1', '1'), 300);
+        r.check(p.term.contains("ab X"), "choosing one opens it");
+        r.exitCleanly(p);
+      }
+    }
+  }
+
+  r.check(fs::exists(realIni, ec) == realExisted && (!realExisted || fs::last_write_time(realIni, ec) == realTime),
+          "the real %APPDATA%\\Edit\\edit.ini was never touched");
+  r.check(fs::exists(portableIni, ec) == portableExisted, "no edit.ini was left beside edit.exe");
 
   std::ofstream html(r.out / L"snapshots.html", std::ios::binary);
   html << "<!doctype html><meta charset=\"utf-8\"><title>Edit snapshots</title>"

@@ -110,3 +110,52 @@ paste code didn't change, only its routing to the active window. Snapshots check
 browser pane: menus, file dialog, Options dialogs and tiled windows all look like TV.
 
 About 6,760 source lines now (+2,400) and 1,370 of tests. Clean at /W4.
+
+## 2026-11-29: M3 part 1: search, syntax colouring, edit.ini
+
+Matthew: "start M3; we will test fully a little later", and keep a test log open that
+never drops an item unless tests are merged. Started TESTLOG.md (everything untested by
+hand, M1 onwards, with a 2-minute "Do now" key check at the top, because Windows Terminal
+grabbing a key would move M3's bindings) and saved the rule to memory. Split M3 in two
+sessions since it's the biggest milestone (PLAN.md); this is part 1.
+
+Built:
+- `editor/search.cpp`: plain search with simple case folding (ASCII, Latin-1, Latin
+  Extended-A, Greek, Cyrillic) and regular expressions through std::wregex on each line
+  converted to UTF-16, with columns mapped back to code points. Whole words, backward,
+  a range for "selected text", empty matches allowed only for Replace. `$1`, `$&`, `\n`,
+  `\t` in regex replacements.
+- `app/search_cmds.cpp`: Find and Replace dialogs laid out like Turbo Vision's (options,
+  direction, scope, origin), Search again (repeats Find or Replace), wrap-round for Find,
+  the Yes/No/All/Cancel prompt placed clear of the match, Change all as one undo step
+  (EditorView::replaceRanges, back to front).
+- `editor/syntax.cpp`: a table-driven lexer for 16 languages; one state byte between
+  lines, cached in the Document and invalidated from the first changed line (every
+  mutation path, undo and redo included, calls synTouch). Borland C++ 3.1's colours on
+  blue; VS Code's in the dark theme. Status line shows the language at 90+ columns.
+- Bracket pair highlight and jump (Ctrl+], Ctrl+Q [ ]), bookmarks Ctrl+K/Q 0-9 that follow
+  edits like the Borland block marks.
+- `util/ini.cpp`, `app/config.cpp`: edit.ini with [editor], [display], [keys], [recent].
+  Location: EDIT_INI, else beside edit.exe (portable), else %APPDATA%\Edit. Saved through
+  a temp file and rename. Keymap gained key-name parsing ("Ctrl+Shift+F", "Ctrl+K X"),
+  command names, and rebind/unbind; bad lines are reported in the status line at start.
+- File menu lists the last nine files; Options save themselves; `--config=FILE`.
+
+Safety: the end-to-end driver sets EDIT_INI to its work folder, deletes that edit.ini
+before each run unless a scenario carries it over, and checks at the end that
+%APPDATA%\Edit\edit.ini and a portable edit.ini beside the exe were never created or
+changed. Checked by hand too: %APPDATA%\Edit still doesn't exist.
+
+Testing: unit 135 → 213 checks (search, syntax per language, INI, config round trip and
+bad values, key names and rebinding). End-to-end 95 → 135 checks, three new scenarios:
+find/search again/replace with prompts/regex change all with one undo; syntax colours
+checked by cell colour, the on/off option, bracket highlight and jump, bookmarks
+following an inserted line; edit.ini keeping the theme, F3 and Ctrl+K X rebound from a
+hand-edited file, a bad line reported, the recent files menu. All green twice. One old
+check (the help's last page) was pointed at the help's real last line after the help grew.
+
+Snags: a Python heredoc with single quotes broke the Bash tool's quoting outright ("unexpected
+EOF"), on top of the backslash mangling noted in M2; scripts now go in scratchpad files.
+`quoted()` as a helper name collided with std::quoted through ADL on u32string.
+
+About 8,670 source lines now (+1,900) and 1,710 of tests. Clean at /W4.

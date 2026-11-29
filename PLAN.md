@@ -105,7 +105,7 @@ aren't saved between runs yet (the config file is M3).
   message boxes; "Save changes to X?" on close and on exit
 - Themes: Classic and Dark, switch in Options → Colors
 
-### M3: power editing
+### M3: power editing (part 1 done 2026-11-29)
 Split in two sessions (2026-11-29), it's the biggest milestone. **Part 1**: Find / Replace /
 Search again, syntax highlighting, bookmarks, bracket matching, the config file (with key
 overrides) and recent files. **Part 2**: column blocks, multiple views of one file, the
@@ -153,7 +153,12 @@ As built (`src/app/keymap.cpp`); rows marked *M3* are still planned.
 | Next / previous window | | F6 / Shift+F6 |
 | Window 1-9 / window list | | Alt+1 ... Alt+9 / Alt+0 |
 | Close window | Ctrl+W, Ctrl+F4 | Alt+F3 |
-| *M3* Find / Replace / Again | Ctrl+F / Ctrl+H / F3 | Ctrl+Q F / Ctrl+Q A / Ctrl+L |
+| Find / Replace / Again | Ctrl+F / Ctrl+H / Ctrl+L | Ctrl+Q F / Ctrl+Q A / Ctrl+L |
+| Bookmarks set / go to | | Ctrl+K 0-9 / Ctrl+Q 0-9 |
+| Matching bracket | Ctrl+] | Ctrl+Q [, Ctrl+Q ] |
+
+Any key can be rebound in edit.ini's `[keys]` section (`Key = Command`, or `= None`);
+the file lists every command name.
 
 Choices made in M1:
 - **Ctrl+Y is Redo**, not WordStar's delete-line, so delete line moved to Ctrl+Shift+Y.
@@ -175,3 +180,19 @@ Choices made in M2:
 - **An untouched NONAME window gives way** to a file you open, as Turbo C++ did.
 - **Exit asks about each modified file in turn**, front window first; Cancel at any point
   stays in Edit with nothing closed.
+
+Choices made in M3 part 1:
+- **F3 stays Open; Search again is Ctrl+L** (Borland). Anyone who wants F3 = Find next can
+  put `F3 = SearchAgain` in edit.ini, and the end-to-end tests check that this works.
+- **Regular expressions are ECMAScript (std::wregex), one line at a time.** Matches don't
+  cross line breaks; `\n` in a replacement inserts one. MSVC's regex throws rather than
+  crashing on patterns too complex for a long line; that line is then skipped.
+- **Search wraps round** (with a status message) when starting from the cursor; Replace
+  doesn't, so Change all never loops.
+- **The Replace prompt moves out of the way** of the match it's asking about.
+- **Syntax colouring is table-driven** with one state byte carried between lines (block
+  comment, Python triple string, backtick string, Markdown fence), cached per document
+  and invalidated from the first changed line.
+- **edit.ini lives in %APPDATA%\Edit**, unless there's one beside edit.exe (portable) or
+  `EDIT_INI` / `--config=` says otherwise. It's rewritten on Options changes and when a
+  file is opened or saved (the recent list); `[keys]` lines are kept as written.

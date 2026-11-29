@@ -6,8 +6,6 @@
 - [ ] Optional: a GitHub remote (`MatthewCarven/<name>`) if you want this pushed.
 
 ## Next
-- [ ] M3 part 1 (in progress): search/replace, syntax highlighting, bookmarks, bracket
-      matching, config file (Options and theme kept, key overrides), recent files
 - [ ] M3 part 2 (next session): column blocks, multiple views of one file, clipboard
       window, restore last session, recovery file on console close, wide characters,
       drag auto-scroll
@@ -22,6 +20,11 @@
 - [ ] MessageDialog and InputDialog (M1) predate the control-based Dialog; rebuild them on
       it so every dialog behaves the same (tidy-up, no visible change).
 - [ ] File dialog: hidden and system files are never listed; maybe a toggle.
+- [ ] Find: a history of recent search strings (Turbo Vision had one, a ↓ beside the field).
+- [ ] Syntax: brackets inside strings and comments still count for bracket matching.
+- [ ] edit.ini comments the user writes are lost when Edit rewrites the file (only [keys]
+      lines are kept). Fine for now; a smarter writer could keep them.
+- [ ] Options > Keys: a dialog to rebind keys instead of editing edit.ini.
 - [ ] Dragging a selection past the window edge scrolls only while the mouse moves; a
       timer could keep it scrolling (M3).
 - [ ] Mixed line endings are normalised to the majority on save (Edit says so on open).

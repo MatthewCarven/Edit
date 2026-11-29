@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "app/config.h"
 #include "app/desktop.h"
 #include "app/keymap.h"
 #include "editor/search.h"
@@ -26,12 +27,6 @@ class EditApp {
   struct Hint {
     int x0, x1;
     Cmd cmd;
-  };
-  struct Settings {
-    int tabSize = 4;
-    bool useTabs = false;
-    bool autoIndent = true;
-    bool syntax = true;
   };
 
   // Screen.
@@ -95,6 +90,10 @@ class EditApp {
   void optionsColors();
   void applyTheme(const tv::Theme* t);
   void applySettings(EditorView& v) const;
+  void loadConfig(bool themeFromArgs);
+  void saveConfig();
+  void noteRecent(const std::filesystem::path& p);
+  std::vector<tv::MenuItem> fileMenuItems() const;
   void updateTitle();
   int nextUntitledNumber() const;
 
@@ -104,7 +103,9 @@ class EditApp {
   Keymap keymap_;
   Desktop desk_;
   tv::MenuBar menuBar_;
-  Settings settings_;
+  Config config_;
+  std::filesystem::path configPath_;
+  bool configSaveFailed_ = false;  // say so once, not on every save
   std::filesystem::path lastDir_;  // where the last file dialog left off
   Prefix prefix_ = Prefix::None;
   std::u32string msg_;

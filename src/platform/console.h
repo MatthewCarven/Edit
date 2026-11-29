@@ -61,4 +61,8 @@ struct DirEntry {
 bool listDirectory(const std::filesystem::path& dir, std::vector<DirEntry>& out, std::u32string& error);
 std::vector<std::u32string> driveRoots();  // "C:\", "D:\", ...
 
+// Where edit.ini lives: %EDIT_INI% if set; else edit.ini beside edit.exe if
+// one is there (a portable copy); else %APPDATA%\Edit\edit.ini.
+std::filesystem::path configPath();
+
 }  // namespace plat

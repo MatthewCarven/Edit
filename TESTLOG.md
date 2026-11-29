@@ -82,3 +82,8 @@ do something to the terminal instead:
 - [ ] Both themes with syntax colours: are they readable?
 - [ ] Bracket matching: cursor next to ( [ { or ) ] }: the pair lights up; Ctrl+] jumps (or Ctrl+Q [)
 - [ ] Bookmarks: Ctrl+K 1 sets, move away, Ctrl+Q 1 comes back; they follow inserted lines
+- [ ] Options are kept: change the theme and tab size, quit, start again
+- [ ] edit.ini is in %APPDATA%\Edit; open it in Edit, add `F3 = SearchAgain` under
+      [keys], restart: F3 now finds the next match. A typo there is reported at start
+- [ ] File menu lists recently opened files; Alt+F then 1 opens the newest
+- [ ] F1 help shows the new Search, bookmark and settings sections

@@ -5,10 +5,13 @@ Turbo C++ DOS IDE: a desktop of blue windows with double-line frames, a
 menu bar, grey dialogs, green buttons, both modern and Borland keys.
 Written in C++20 with no dependencies; one small `edit.exe`.
 
-**Status: milestone 2 of 4** (see [PLAN.md](PLAN.md)). The Borland desktop:
-any number of windows that move, resize, zoom, tile and cascade; menus; a
-file dialog with a folder and drive browser; Options for the theme and tab
-settings. Search, syntax colouring and saved settings arrive in M3.
+**Status: milestone 3 of 4, part 1** (see [PLAN.md](PLAN.md)). The Borland
+desktop of windows, menus and dialogs (M2), plus Find and Replace, syntax
+colouring for 16 languages, bookmarks, bracket matching, and settings kept in
+edit.ini with your own key bindings and a recent files list. M3 part 2 adds
+column blocks, several views of one file and session restore.
+
+Anything not yet tried by hand is listed in [TESTLOG.md](TESTLOG.md).
 
 ## Build
 
@@ -32,7 +35,8 @@ build\edit.exe --theme=dark notes.txt todo.txt
 
 Each file opens in its own window. A file that doesn't exist yet opens
 empty and is created on the first save. Press **F1** inside Edit for the
-full key list, or **F10** for the menus.
+full key list, or **F10** for the menus. `--config=FILE` uses another
+settings file.
 
 | | Modern | Borland |
 |---|---|---|
@@ -41,6 +45,9 @@ full key list, or **F10** for the menus.
 | Copy / Cut / Paste | Ctrl+C / Ctrl+X / Ctrl+V | Ctrl+Ins / Shift+Del / Shift+Ins |
 | Undo / Redo | Ctrl+Z / Ctrl+Y | Alt+Backspace / Alt+Shift+Backspace |
 | Select | Shift + movement, mouse drag | Ctrl+K B ... Ctrl+K K |
+| Find / Replace / Search again | Ctrl+F / Ctrl+H / Ctrl+L | Ctrl+Q F / Ctrl+Q A / Ctrl+L |
+| Bookmark set / go to | | Ctrl+K 0-9 / Ctrl+Q 0-9 |
+| Matching bracket | Ctrl+] | Ctrl+Q [ |
 | Menus | | F10, Alt+F / E / S / W / O / H |
 | Next / previous window | | F6 / Shift+F6, Alt+1 ... Alt+9 |
 | Window list | | Alt+0 |
@@ -64,6 +71,20 @@ full key list, or **F10** for the menus.
 - "Save changes?" when closing a modified window and on exit (each file in
   turn, Cancel stays), Save all, and Options for the theme (Classic or Dark)
   and the tab size, tab characters and auto indent.
+- Find and Replace: plain text or regular expressions (ECMAScript, one
+  line at a time), match case, whole words, backward, within the selection,
+  from the cursor or the whole file. Replace asks at each match (Yes, No,
+  All) or changes all at once as one Undo. `$1` and `\n` work in regex
+  replacements.
+- Syntax colouring in Borland C++ 3.1's colours (or VS Code-like in the dark
+  theme) for C/C++, C#, Java, JavaScript/TypeScript, Python, Rust, Go, JSON,
+  INI/TOML, batch files, PowerShell, shell, SQL, Markdown, XML/HTML and
+  makefiles. Off and on in Options > Editor.
+- Bookmarks 0-9 that follow the text as you edit, and the bracket pair at
+  the cursor lit up, with a key to jump between them.
+- Settings kept in `edit.ini` (in `%APPDATA%\Edit`, or beside `edit.exe`
+  for a portable copy): Options, the theme, the last nine files (in the File
+  menu) and a `[keys]` section to rebind any key, e.g. `F3 = SearchAgain`.
 - Editing: insert/overwrite, smart Home, word movement, auto-indent,
   indent/unindent selected lines with Tab/Shift+Tab, Backspace removes an
   indent level, delete word/line, duplicate and move lines, go to line.
@@ -94,10 +115,12 @@ src/tv/         the Turbo Vision-style framework: screen, themes, menus
                 (menu.cpp), control-based dialogs (dialog.cpp), the file
                 dialog, ready-made message/input boxes (dialogs.cpp), and
                 window arrangement (layout.cpp)
-src/editor/     TextBuffer, Document (file I/O + undo), EditorView, commands
+src/editor/     TextBuffer, Document (file I/O + undo), EditorView, commands,
+                Searcher (search.cpp), syntax colouring (syntax.cpp)
 src/app/        EditApp (main loop, menus, file and window commands),
-                Desktop (the windows), Keymap
-src/util/       UTF conversions, file name patterns
+                search_cmds.cpp (Find/Replace), Desktop (the windows),
+                Keymap (with key and command names), Config (edit.ini)
+src/util/       UTF conversions, file name patterns, INI reading
 tests/          tests.cpp (unit), ptydrive.cpp (end-to-end via ConPTY)
 ```
 
@@ -105,4 +128,6 @@ tests/          tests.cpp (unit), ptydrive.cpp (end-to-end via ConPTY)
 Windows Terminal itself uses), sends real key and mouse events, rebuilds the
 screen from what Edit draws, and checks saved files byte for byte. It writes
 `build\pty\snapshots.html` with every screen it captured, in colour. It
-borrows the clipboard only if it holds plain text, and puts it back.
+borrows the clipboard only if it holds plain text, and puts it back. It
+points Edit at its own `edit.ini` (through `EDIT_INI`) and checks at the end
+that the real one was never touched.

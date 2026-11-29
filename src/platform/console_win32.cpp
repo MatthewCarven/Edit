@@ -702,6 +702,29 @@ bool listDirectory(const std::filesystem::path& dir, std::vector<DirEntry>& out,
   return true;
 }
 
+namespace {
+std::wstring envVar(const wchar_t* name) {
+  wchar_t buf[32768];
+  const DWORD n = GetEnvironmentVariableW(name, buf, 32768);
+  return n > 0 && n < 32768 ? std::wstring(buf, n) : std::wstring();
+}
+}  // namespace
+
+std::filesystem::path configPath() {
+  const std::wstring forced = envVar(L"EDIT_INI");
+  if (!forced.empty()) return std::filesystem::path(forced);
+  wchar_t exe[32768];
+  const DWORD n = GetModuleFileNameW(nullptr, exe, 32768);
+  if (n > 0 && n < 32768) {
+    const std::filesystem::path beside = std::filesystem::path(std::wstring(exe, n)).parent_path() / L"edit.ini";
+    std::error_code ec;
+    if (std::filesystem::exists(beside, ec)) return beside;
+  }
+  const std::wstring appData = envVar(L"APPDATA");
+  if (!appData.empty()) return std::filesystem::path(appData) / L"Edit" / L"edit.ini";
+  return std::filesystem::path(L"edit.ini");
+}
+
 std::vector<std::u32string> driveRoots() {
   std::vector<std::u32string> out;
   const DWORD mask = GetLogicalDrives();

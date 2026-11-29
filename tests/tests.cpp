@@ -8,12 +8,15 @@
 #include <fstream>
 #include <string>
 
+#include "app/config.h"
+#include "app/keymap.h"
 #include "editor/document.h"
 #include "editor/search.h"
 #include "editor/syntax.h"
 #include "editor/text_buffer.h"
 #include "tv/layout.h"
 #include "util/utf.h"
+#include "util/ini.h"
 #include "util/wildcard.h"
 
 namespace fs = std::filesystem;
@@ -469,6 +472,70 @@ static void testTileAndCascade() {
   CHECK(many.back().w >= tv::kMinWinW && many.back().h >= tv::kMinWinH);
 }
 
+static void testConfigAndKeys() {
+  util::Ini ini;
+  ini.parse(U"; note\n[Editor]\nTabSize = 8\n\n[keys]\nF3 = SearchAgain\nCtrl+K X=Exit\n# x\n[keys]\nAlt+Q = None\n");
+  CHECK(ini.get(U"editor", U"tabsize") && *ini.get(U"editor", U"tabsize") == U"8");
+  CHECK(ini.section(U"KEYS").size() == 3);  // both [keys] sections, any case
+  bool b = false;
+  CHECK(util::parseBool(U" Yes ", b) && b);
+  CHECK(!util::parseBool(U"maybe", b) && b);
+
+  const fs::path dir = fs::temp_directory_path() / L"edit-tests";
+  fs::create_directories(dir);
+  const fs::path p = dir / L"edit.ini";
+  Config c;
+  c.tabSize = 2;
+  c.useTabs = true;
+  c.theme = U"dark";
+  c.keys = {{U"F3", U"SearchAgain"}};
+  c.addRecent(L"C:\\a\\one.txt");
+  c.addRecent(L"C:\\a\\two.txt");
+  c.addRecent(L"c:\\A\\ONE.TXT");  // the same file again moves to the top, no duplicate
+  CHECK(c.recent.size() == 2 && c.recent[0] == fs::path(L"c:\\A\\ONE.TXT"));
+  std::u32string err;
+  CHECK(c.save(p, err));
+  Config d;
+  std::vector<std::u32string> warn;
+  CHECK(d.load(p, err, warn) && warn.empty());
+  CHECK(d.tabSize == 2 && d.useTabs && d.autoIndent && d.theme == U"dark");
+  CHECK(d.keys.size() == 1 && d.keys[0].second == U"SearchAgain" && d.recent.size() == 2);
+  std::ofstream(p, std::ios::binary) << "[editor]\r\ntabsize = 99\r\nusetabs = maybe\r\n[display]\r\ntheme = pink\r\n";
+  Config e;
+  warn.clear();
+  CHECK(e.load(p, err, warn) && warn.size() == 3 && e.tabSize == 4 && e.theme == U"classic");
+  fs::remove(p);
+  Config f;
+  warn.clear();
+  CHECK(f.load(p, err, warn) && warn.empty() && f.tabSize == 4);  // no file: defaults
+
+  Keymap k;
+  std::u32string why;
+  bool ext = false;
+  tv::KeyEvent f3;
+  f3.code = tv::kF3;
+  CHECK(k.lookup(f3, Prefix::None, ext) == Cmd::Open);
+  CHECK(k.rebind(U"F3", U"SearchAgain", why) && k.lookup(f3, Prefix::None, ext) == Cmd::SearchAgain);
+  tv::KeyEvent x;
+  x.ch = U'x';
+  CHECK(k.rebind(U"Ctrl+K X", U"exit", why) && k.lookup(x, Prefix::CtrlK, ext) == Cmd::Exit);
+  tv::KeyEvent csf;
+  csf.code = 'F';
+  csf.mods = tv::ModCtrl | tv::ModShift;
+  CHECK(k.rebind(U"ctrl+shift+f", U"Replace", why) && k.lookup(csf, Prefix::None, ext) == Cmd::Replace);
+  tv::KeyEvent cw;
+  cw.code = 'W';
+  cw.mods = tv::ModCtrl;
+  CHECK(k.lookup(cw, Prefix::None, ext) == Cmd::Close);
+  CHECK(k.rebind(U"Ctrl+W", U"None", why) && k.lookup(cw, Prefix::None, ext) == Cmd::None);
+  CHECK(!k.rebind(U"F13", U"Save", why) && !why.empty());
+  CHECK(!k.rebind(U"F2", U"Bogus", why));
+  CHECK(!k.rebind(U"Ctrl+K", U"Save", why));
+  CHECK(!k.rebind(U"Hyper+S", U"Save", why));
+  CHECK(cmdFromName(U"gotomark3") == Cmd::GotoMark3 && cmdName(Cmd::SetMark0) == U"SetMark0");
+  CHECK(cmdName(Cmd::MatchBracket) == U"MatchBracket");
+}
+
 static void testFitAndClamp() {
   const tv::Rect oldA{0, 1, 80, 23}, newA{0, 1, 60, 15};
   tv::Rect r = tv::fitToArea(oldA, oldA, newA);  // a full-desktop window follows the desktop
@@ -499,6 +566,7 @@ int main() {
   testWildcards();
   testTileAndCascade();
   testFitAndClamp();
+  testConfigAndKeys();
   std::printf("%d checks, %d failed\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
