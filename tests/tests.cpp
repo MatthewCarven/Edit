@@ -1,5 +1,6 @@
 // Unit tests for the parts of Edit that don't need a console: the text buffer,
-// file encodings and line endings, and undo/redo. No framework: each CHECK
+// file encodings and line endings, undo/redo, file name patterns, and window
+// arrangement (tile, cascade, fitting to a resized terminal). No framework: each CHECK
 // prints the failing expression and the run exits non-zero if any failed.
 
 #include <cstdio>
@@ -9,7 +10,9 @@
 
 #include "editor/document.h"
 #include "editor/text_buffer.h"
+#include "tv/layout.h"
 #include "util/utf.h"
+#include "util/wildcard.h"
 
 namespace fs = std::filesystem;
 
@@ -301,6 +304,79 @@ static void testFileRoundTrip() {
   fs::remove_all(dir);
 }
 
+static void testWildcards() {
+  using util::wildcardMatch;
+  CHECK(wildcardMatch(U"*.*", U"README"));  // DOS: *.* matches names without a dot too
+  CHECK(wildcardMatch(U"*.*", U"a.txt"));
+  CHECK(wildcardMatch(U"*.txt", U"Notes.TXT"));
+  CHECK(!wildcardMatch(U"*.txt", U"notes.txt.bak"));
+  CHECK(wildcardMatch(U"*.cpp;*.h", U"edit.h"));
+  CHECK(wildcardMatch(U"*.cpp; *.h", U"edit.cpp"));
+  CHECK(!wildcardMatch(U"*.cpp;*.h", U"edit.hpp"));
+  CHECK(wildcardMatch(U"te?t.*", U"text.md"));
+  CHECK(!wildcardMatch(U"te?t.*", U"tet.md"));
+  CHECK(wildcardMatch(U"a*b*c", U"aXXbYYc"));
+  CHECK(!wildcardMatch(U"a*b*c", U"aXXbYY"));
+  CHECK(wildcardMatch(U"*", U"anything"));
+  CHECK(wildcardMatch(U"CAFÉ.*", U"café.txt"));  // Latin-1 letters fold too
+  CHECK(util::hasWildcards(U"*.txt") && util::hasWildcards(U"a?.txt") && !util::hasWildcards(U"a.txt"));
+}
+
+static bool overlaps(const tv::Rect& a, const tv::Rect& b) {
+  return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+}
+
+static void testTileAndCascade() {
+  const tv::Rect area{0, 1, 80, 23};
+  bool allCovered = true, allInside = true, noneOverlap = true, rightCount = true;
+  for (int n = 1; n <= 12; ++n) {
+    const auto rs = tv::tileRects(area, n);
+    rightCount &= static_cast<int>(rs.size()) == n;
+    long long cells = 0;
+    for (std::size_t i = 0; i < rs.size(); ++i) {
+      cells += static_cast<long long>(rs[i].w) * rs[i].h;
+      allInside &= rs[i].x >= area.x && rs[i].y >= area.y && rs[i].right() <= area.right() &&
+                   rs[i].bottom() <= area.bottom();
+      for (std::size_t j = 0; j < i; ++j) noneOverlap &= !overlaps(rs[i], rs[j]);
+    }
+    allCovered &= cells == 80LL * 23;
+  }
+  CHECK(rightCount);
+  CHECK(allInside);
+  CHECK(noneOverlap);
+  CHECK(allCovered);
+  const auto two = tv::tileRects(area, 2);
+  CHECK(two[0].y == two[1].y && two[0].x < two[1].x);  // side by side on a wide screen
+  const auto tall = tv::tileRects({0, 0, 60, 60}, 2);
+  CHECK(tall[0].x == tall[1].x && tall[0].y < tall[1].y);  // stacked on a tall one
+  const auto three = tv::tileRects(area, 3);
+  CHECK(three[0].h == 23 && three[1].h + three[2].h == 23);  // one tall on the left, two on the right
+
+  const auto cs = tv::cascadeRects(area, 4);
+  CHECK(cs.size() == 4);
+  CHECK(cs[0].x == 0 && cs[0].y == 1 && cs[0].w == 80 && cs[0].h == 23);
+  CHECK(cs[3].x == 3 && cs[3].y == 4 && cs[3].right() == 80 && cs[3].bottom() == 24);
+  const auto many = tv::cascadeRects({0, 0, 30, 10}, 50);
+  CHECK(many.back().w >= tv::kMinWinW && many.back().h >= tv::kMinWinH);
+}
+
+static void testFitAndClamp() {
+  const tv::Rect oldA{0, 1, 80, 23}, newA{0, 1, 60, 15};
+  tv::Rect r = tv::fitToArea(oldA, oldA, newA);  // a full-desktop window follows the desktop
+  CHECK(r.x == 0 && r.y == 1 && r.w == 60 && r.h == 15);
+  r = tv::fitToArea({50, 5, 30, 10}, oldA, newA);  // slides left to stay on screen
+  CHECK(r.x == 30 && r.y == 5 && r.w == 30 && r.h == 10);
+  r = tv::fitToArea({10, 2, 70, 20}, oldA, newA);  // too big: shrinks to fit
+  CHECK(r.x == 0 && r.y == 1 && r.w == 60 && r.h == 15);
+  r = tv::fitToArea({5, 3, 30, 8}, oldA, {0, 1, 120, 40});  // a bigger terminal leaves it alone
+  CHECK(r.x == 5 && r.y == 3 && r.w == 30 && r.h == 8);
+
+  r = tv::clampMove({-100, -5, 30, 10}, oldA);  // the title row stays reachable
+  CHECK(r.y == 1 && r.x == -24);
+  r = tv::clampMove({200, 50, 30, 10}, oldA);
+  CHECK(r.x == 74 && r.y == 23);
+}
+
 int main() {
   testInsertErase();
   testDecodeEncode();
@@ -309,6 +385,9 @@ int main() {
   testSavePointAndMergeBreak();
   testEmptyStepLeavesNoTrace();
   testFileRoundTrip();
+  testWildcards();
+  testTileAndCascade();
+  testFitAndClamp();
   std::printf("%d checks, %d failed\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -29,7 +29,8 @@ class Document {
   // On success `fellBack` says whether a Windows-1252 file had to become UTF-8.
   bool save(const std::filesystem::path& p, std::u32string& error, bool& fellBack);
 
-  std::u32string displayName() const;  // file name, or NONAME00.TXT
+  std::u32string displayName() const;  // file name, or NONAME00.TXT, NONAME01.TXT...
+  int untitledNumber = 0;
   bool untitled() const { return path.empty(); }
 
   // --- editing, recorded for undo ---

@@ -46,6 +46,16 @@ struct KeyEvent {
   char32_t ch = 0;  // non-zero: this key types a character (no Ctrl/Alt held)
 };
 
+// The key's letter or digit, uppercased, with or without Alt; 0 for anything
+// else (and for anything with Ctrl). Used for hot keys: "~F~ile" answers F
+// and Alt+F.
+inline char32_t letterOf(const KeyEvent& k) {
+  if (k.mods & ModCtrl) return 0;
+  if (k.ch) return (k.ch >= U'a' && k.ch <= U'z') ? k.ch - 32 : k.ch;
+  if ((k.mods & ModAlt) && ((k.code >= 'A' && k.code <= 'Z') || (k.code >= '0' && k.code <= '9'))) return k.code;
+  return 0;
+}
+
 enum class MouseKind { Down, Up, Move, Wheel };
 
 struct MouseEvent {

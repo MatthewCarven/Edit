@@ -1,6 +1,7 @@
 #pragma once
-// The base of everything on screen, after Turbo Vision's TView. M2 adds
-// groups (desktop, windows) that own and route to child views.
+// The base of everything on screen, after Turbo Vision's TView.
+
+#include <string>
 
 #include "tv/event.h"
 #include "tv/screen.h"
@@ -35,6 +36,8 @@ class ModalView : public View {
   int result = 0;
   // Called before every frame with the screen size.
   virtual void layout(int screenW, int screenH) = 0;
+  // Key hints for the status line while this view is up ("~Esc~ Cancel").
+  virtual std::u32string statusHint() const { return {}; }
 };
 
 }  // namespace tv

@@ -69,5 +69,7 @@ class ScreenBuffer {
 
 // Width of a hotText string, not counting the '~' markers.
 int hotTextWidth(std::u32string_view s);
+// The hot letter of "~F~ile", uppercased; 0 if there isn't one.
+char32_t hotKeyOf(std::u32string_view label);
 
 }  // namespace tv

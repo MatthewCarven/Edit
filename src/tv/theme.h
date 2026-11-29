@@ -13,15 +13,19 @@ struct Theme {
   Attr desktop;
 
   Attr menuBar, menuBarHot;
+  Attr menuSel, menuSelHot, menuDisabled, menuSelDisabled;
   Attr statusBar, statusHot, statusErr;
 
   Attr frameActive, framePassive, frameIcon, title;
+  Attr frameDrag;  // a window being moved or resized
   Attr text, selected;
   Attr scrollBar, scrollThumb;
 
   Attr dlgFrame, dlgTitle, dlgText, dlgHot, dlgIcon;
   Attr input, inputSel, inputArrow;
   Attr button, buttonFocused, buttonHot, buttonShadow;
+  Attr cluster, clusterFocus, clusterHot;   // check boxes and radio buttons
+  Attr list, listCursor, listCursorDim, listDir;  // list boxes
 
   Attr helpFrame, helpText, helpKey;
 

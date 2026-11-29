@@ -66,6 +66,17 @@ Keymap::Keymap() {
   bind(main_, 'X', A, Cmd::Exit);
   bind(main_, kF1, N, Cmd::Help);
 
+  // Windows, as in Turbo C++, plus the usual Ctrl+W / Ctrl+F4 to close.
+  bind(main_, kF5, N, Cmd::Zoom);
+  bind(main_, kF6, N, Cmd::NextWindow);
+  bind(main_, kF6, S, Cmd::PrevWindow);
+  bind(main_, kF5, C, Cmd::SizeMove);
+  bind(main_, kF3, A, Cmd::Close);
+  bind(main_, kF4, C, Cmd::Close);
+  bind(main_, 'W', C, Cmd::Close);
+  bind(main_, '0', A, Cmd::WindowList);
+  bind(main_, kF10, N, Cmd::Menu);
+
   // Ctrl+K: blocks.
   bind(ctrlK_, 'B', N, Cmd::BlockBegin);
   bind(ctrlK_, 'K', N, Cmd::BlockEnd);

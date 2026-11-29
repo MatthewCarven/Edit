@@ -751,6 +751,214 @@ int wmain(int argc, wchar_t** argv) {
     }
   }
 
+  // --- M2: the desktop ---
+
+  // 8. Several windows: F6, Alt+number, Tile, Save all, closing with a prompt.
+  std::printf("windows: F6, Alt+2, tile, save all, close\n");
+  {
+    r.writeFile(r.work / L"a.txt", "alpha\r\n");
+    r.writeFile(r.work / L"b.txt", "bravo\r\n");
+    Pty p(100, 30);
+    if (r.launch(p, L"a.txt b.txt")) {
+      r.check(p.term.contains("a.txt") && p.term.contains("b.txt"), "both files open, each in a window");
+      r.check(p.term.at(100 - 7, 2).ch == U'2', "the front window is number 2");
+      r.type(p, "X");                          // b, the front window
+      r.keys(p, key(VK_F6), 150);              // to a
+      r.type(p, "Y");
+      r.keys(p, press('2', '2', kAlt), 150);   // Alt+2: back to b
+      r.type(p, "Z");
+      r.keys(p, alt('W'), 200);
+      r.check(p.term.contains("Cascade") && p.term.contains("Alt+0"), "Alt+W opens the Window menu");
+      r.keys(p, press('T', 't'), 250);
+      const std::u32string top = p.term.row(1);
+      r.check(std::count(top.begin(), top.end(), U'╔') + std::count(top.begin(), top.end(), U'┌') == 2,
+              "Tile puts the two windows side by side");
+      r.snap(p, "08-tiled");
+      r.keys(p, alt('F'), 200);
+      r.keys(p, press('L', 'l'), 300);  // Save all
+      r.check(r.readFile(r.work / L"a.txt") == "Yalpha\r\n", "Save all saved a.txt");
+      r.check(r.readFile(r.work / L"b.txt") == "XZbravo\r\n", "Save all saved b.txt");
+      r.keys(p, key(VK_F6), 150);
+      r.type(p, "!");
+      r.keys(p, press(VK_F3, 0, kAlt), 250);
+      r.check(p.term.contains("has been modified"), "Alt+F3 on a modified window asks first");
+      r.keys(p, key(VK_ESCAPE), 200);
+      r.check(p.term.contains("a.txt") && p.term.contains("b.txt"), "Cancel keeps the window");
+      r.keys(p, press(VK_F3, 0, kAlt), 250);
+      r.keys(p, press('N', 'n'), 250);
+      r.check(!p.term.contains("a.txt") && p.term.contains("b.txt"), "No closes it without saving");
+      r.check(r.readFile(r.work / L"a.txt") == "Yalpha\r\n", "the closed file wasn't written");
+      r.exitCleanly(p);
+    }
+  }
+
+  // 9. Menus by keyboard and mouse, New from the menu, the window list.
+  std::printf("menus: F10, Alt+letter, mouse; window list\n");
+  {
+    auto click = [](int x, int y) {
+      const std::string at = std::to_string(x + 1) + ";" + std::to_string(y + 1);
+      return "\x1b[<0;" + at + "M\x1b[<0;" + at + "m";
+    };
+    Pty p(100, 30);
+    if (r.launch(p, L"")) {
+      r.keys(p, key(VK_F10), 200);
+      r.check(!p.term.contains("Save all"), "F10 highlights the bar without opening a menu");
+      r.keys(p, key(VK_RETURN), 200);
+      r.check(p.term.contains("Save all") && p.term.contains("Ctrl+N"), "Enter opens the File menu");
+      r.check(p.term.contains("Start a new file"), "the status line describes the highlighted item");
+      r.snap(p, "09-file-menu");
+      r.keys(p, key(VK_ESCAPE), 150);
+      r.check(!p.term.contains("Save all"), "Esc closes the drop-down");
+      r.keys(p, key(VK_ESCAPE), 150);
+      r.keys(p, alt('E'), 200);
+      r.check(p.term.contains("Undo") && p.term.contains("Select all"), "Alt+E opens the Edit menu");
+      r.keys(p, key(VK_RIGHT), 200);
+      r.check(p.term.contains("Go to line number"), "Right moves to the Search menu");
+      r.keys(p, key(VK_ESCAPE) + key(VK_ESCAPE), 200);
+      // Titles: " File " at 1, " Edit " at 7, " Search " at 13, " Window " at 21, " Options " at 29, " Help " at 38.
+      r.keys(p, click(24, 0), 200);
+      r.check(p.term.contains("Cascade"), "clicking Window opens it");
+      r.keys(p, click(40, 0), 200);
+      r.check(p.term.contains("About") && !p.term.contains("Cascade"), "clicking Help switches menus");
+      r.keys(p, click(60, 15), 200);
+      r.check(!p.term.contains("About"), "a click elsewhere closes the menu");
+      r.keys(p, click(3, 0), 200);
+      r.keys(p, click(4, 2), 300);  // File > New
+      r.check(p.term.contains("NONAME01.TXT"), "File > New by mouse opens NONAME01.TXT");
+      r.keys(p, press('0', '0', kAlt), 250);
+      r.check(p.term.contains("Window List") && p.term.contains("NONAME00.TXT"), "Alt+0 lists the windows");
+      r.snap(p, "09-window-list");
+      r.keys(p, key(VK_DOWN), 100);
+      r.keys(p, key(VK_RETURN), 250);
+      r.check(p.term.contains("NONAME00.TXT") && !p.term.contains("NONAME01.TXT"),
+              "choosing NONAME00 brings it to the front, over NONAME01");
+      r.exitCleanly(p);
+    }
+  }
+
+  // 10. The file dialog: patterns, folders, opening from the list.
+  std::printf("file dialog: filter, folders, open\n");
+  {
+    fs::create_directories(r.work / L"sub");
+    r.writeFile(r.work / L"sub" / L"inner.txt", "inside\r\n");
+    r.writeFile(r.work / L"notes.md", "# notes\r\n");
+    Pty p(100, 30);
+    if (r.launch(p, L"")) {
+      r.keys(p, ctrl('O'), 300);
+      r.check(p.term.contains("Open a File"), "Ctrl+O opens the file dialog");
+      r.check(p.term.contains("sub\\") && p.term.contains("notes.md") && p.term.contains("a.txt"),
+              "the list shows folders and files");
+      r.type(p, "*.md");
+      r.keys(p, key(VK_RETURN), 250);
+      r.check(p.term.contains("notes.md") && !p.term.contains("a.txt"), "a pattern filters the list");
+      r.type(p, "*.*");
+      r.keys(p, key(VK_RETURN), 250);
+      r.keys(p, alt('F'), 150);         // jump to the Files list
+      r.keys(p, key(VK_DOWN), 150);     // ..\ -> sub\ (folders come first)
+      r.keys(p, key(VK_RETURN), 250);   // into sub
+      r.check(p.term.contains("inner.txt") && !p.term.contains("notes.md"), "Enter on a folder goes into it");
+      r.keys(p, key(VK_DOWN), 150);
+      r.snap(p, "10-file-dialog");
+      r.check(p.term.contains("8 bytes"), "the info line shows the file's size");
+      r.keys(p, key(VK_RETURN), 300);
+      r.check(p.term.contains("inside") && !p.term.contains("NONAME00"),
+              "the file opens in place of the untouched NONAME00 window");
+      r.keys(p, ctrl('O'), 300);
+      r.type(p, "..\\a.txt");
+      r.keys(p, key(VK_RETURN), 300);
+      r.check(p.term.contains("Yalpha"), "a relative path from the file's own folder opens");
+      r.check(p.term.contains("inner.txt"), "and the first window is still open behind it");
+      r.exitCleanly(p);
+    }
+  }
+
+  // 11. Options: the Colors and Editor dialogs; exit with two modified files.
+  std::printf("options: colors, tab size; exit prompts\n");
+  {
+    Pty p(100, 30);
+    if (r.launch(p, L"tabs.txt")) {
+      r.check(p.term.at(10, 5).bg == 0x0000AA, "starts in Borland blue");
+      r.keys(p, alt('O'), 200);
+      r.keys(p, press('C', 'c'), 250);
+      r.check(p.term.contains("Classic Borland blue"), "Options > Colors opens");
+      r.snap(p, "11-colors-dialog");
+      r.keys(p, key(VK_DOWN), 100);
+      r.keys(p, key(VK_RETURN), 250);
+      r.check(p.term.at(10, 5).bg == 0x1E1E1E, "choosing Dark recolours the window");
+      r.snap(p, "11-dark-from-options");
+      r.keys(p, alt('O'), 200);
+      r.keys(p, press('E', 'e'), 250);
+      r.check(p.term.contains("Tab size"), "Options > Editor opens");
+      r.snap(p, "11-editor-options");
+      r.type(p, "8");
+      r.keys(p, key(VK_RETURN), 250);
+      r.keys(p, key(VK_TAB), 100);
+      r.type(p, "x");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(r.work / L"tabs.txt") == "        x", "Tab now indents to column 8");
+      r.keys(p, ctrl('N'), 200);
+      r.type(p, "q");
+      r.keys(p, key(VK_F6), 150);
+      r.type(p, "y");
+      r.keys(p, alt('X'), 250);
+      r.check(p.term.contains("tabs.txt has been modified"), "exit asks about the front window first");
+      r.keys(p, key(VK_ESCAPE), 250);
+      DWORD code = 0;
+      r.check(!p.waitExit(300, code), "Cancel stays in Edit");
+      r.keys(p, alt('X'), 250);
+      r.keys(p, press('N', 'n'), 250);
+      r.check(p.term.contains("NONAME00.TXT has been modified"), "then about the next modified window");
+      p.send(press('N', 'n'));
+      r.check(p.waitExit(3000, code) && code == 0, "No to both quits");
+      r.check(r.readFile(r.work / L"tabs.txt") == "        x", "nothing more was written");
+    }
+  }
+
+  // 12. Windows by mouse and keyboard: resize, move, zoom, Ctrl+F5, close box.
+  std::printf("windows by mouse: resize, move, zoom, size/move keys, close box\n");
+  {
+    auto mouse = [](int code, int x, int y, bool down) {
+      return "\x1b[<" + std::to_string(code) + ";" + std::to_string(x + 1) + ";" + std::to_string(y + 1) +
+             (down ? "M" : "m");
+    };
+    auto drag = [&](int x0, int y0, int x1, int y1) {
+      return mouse(0, x0, y0, true) + mouse(32, (x0 + x1) / 2, (y0 + y1) / 2, true) + mouse(32, x1, y1, true) +
+             mouse(0, x1, y1, false);
+    };
+    auto click = [&](int x, int y) { return mouse(0, x, y, true) + mouse(0, x, y, false); };
+    Pty p(100, 30);
+    if (r.launch(p, L"")) {
+      r.keys(p, ctrl('N'), 200);  // NONAME01 at (1,2), 99 x 27
+      r.check(p.term.at(1, 2).ch == U'╔' && p.term.at(99, 28).ch == U'╝', "a second window steps in by one");
+      r.keys(p, drag(99, 28, 60, 20), 300);  // the bottom-right corner
+      r.check(p.term.at(60, 2).ch == U'╗' && p.term.at(60, 20).ch == U'╝', "dragging the corner resizes");
+      r.keys(p, drag(30, 2, 40, 6), 300);    // the title bar
+      r.check(p.term.at(11, 6).ch == U'╔' && p.term.at(70, 6).ch == U'╗', "dragging the title moves");
+      r.snap(p, "12-moved");
+      r.keys(p, click(30, 6) + click(30, 6), 300);  // double-click the title
+      r.check(p.term.at(0, 1).ch == U'╔' && p.term.at(99, 1).ch == U'╗' && p.term.contains("[↕]"),
+              "double-clicking the title zooms");
+      r.keys(p, click(96, 1), 300);  // the [↕] box
+      r.check(p.term.at(11, 6).ch == U'╔' && p.term.contains("[↑]"), "the zoom box puts it back");
+      r.keys(p, press(VK_F5, 0, kCtrl), 150);
+      r.keys(p, key(VK_LEFT) + key(VK_LEFT) + key(VK_LEFT), 150);
+      for (int i = 0; i < 5; ++i) p.send(key(VK_LEFT, kShift));
+      p.settle(150);
+      r.check(p.term.contains("Resize"), "Ctrl+F5 shows the size/move keys");
+      r.keys(p, key(VK_RETURN), 200);
+      r.check(p.term.at(8, 6).ch == U'╔' && p.term.at(62, 6).ch == U'╗', "arrows move, Shift+arrows resize");
+      r.keys(p, click(10, 6), 300);  // the [■] close box
+      r.check(!p.term.contains("NONAME01"), "the close box closes the window");
+      r.keys(p, ctrl('W'), 250);
+      r.check(!p.term.contains("NONAME00") && p.term.at(50, 10).ch == U'░', "Ctrl+W closes the last one: bare desktop");
+      r.check(p.term.contains("Ctrl+N New") && !p.term.contains("INS"), "the status line changes with no window open");
+      r.snap(p, "12-empty-desktop");
+      r.keys(p, ctrl('N'), 250);
+      r.check(p.term.contains("NONAME00.TXT"), "Ctrl+N opens a window again");
+      r.exitCleanly(p);
+    }
+  }
+
   std::ofstream html(r.out / L"snapshots.html", std::ios::binary);
   html << "<!doctype html><meta charset=\"utf-8\"><title>Edit snapshots</title>"
           "<style>body{background:#222;color:#ddd;font-family:sans-serif}"

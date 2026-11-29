@@ -58,3 +58,55 @@ every row one cell off. Edit was fine; the raw stream showed it. Fixed in the em
 
 Not done by hand yet: a session in a real Windows Terminal window. Left on the TODO for
 Matthew.
+
+## 2026-11-29: M2, the Borland desktop
+
+Matthew said "Start M2" without having tried M1 by hand yet (still on the TODO, and now
+covers M2 too).
+
+Built to the plan:
+- `app/desktop.cpp`: the windows, back to front. Numbers 1-9 (lowest free), F6 rotates the
+  front window to the back so repeated F6 visits every window, Shift+F6 the reverse, Alt+n.
+  Mouse: title drag moves, the bottom-right corner resizes, double-click or [↑] zooms, [■]
+  closes; the frame goes thin and green while dragging, as in Turbo Vision. Ctrl+F5 does the
+  same from the keyboard (Esc puts it back). A text-selection drag keeps the mouse until the
+  button comes up, wherever it goes.
+- `tv/layout.cpp`: Tile, Cascade, and fitting windows to a resized terminal, as pure
+  functions with unit tests. Tile scores each column count by how close the tiles come to
+  3:1 in cells; two windows go side by side at 80x23, stacked on a square terminal.
+- `tv/menu.cpp`: the menu bar and drop-downs. F10 highlights the bar, Alt+letter or a click
+  drops a menu; Left/Right switch, letters choose, press-drag-release works, a click
+  elsewhere closes. Keys the menu doesn't use (Alt+X, F1, Ctrl+S) close it and go to the
+  app. Items are greyed when they can't apply (Undo with nothing to undo, Paste with no
+  text on the clipboard, Find/Replace until M3).
+- `tv/dialog.cpp`: dialogs from controls (Label, InputField, Button, CheckBoxes,
+  RadioButtons, ListBox, StaticText), with Tab order, Alt+letter hot keys (plain letters too
+  when the focus isn't in a text field), a default button, and mouse capture for drags.
+- `tv/file_dialog.cpp`: Open and Save As. Folders first, then files matching the pattern,
+  then the drives. Moving in the list fills the name field (as TV did). Enter on a folder
+  goes in; going up lands on the folder you came from. A pattern, folder or relative path
+  typed in the name field works; paths are tidied and long ones shortened from the left.
+  Directory listing is in the platform layer (FindFirstFileExW; hidden/system skipped).
+- The status line follows context: hints that differ with and without windows, the
+  highlighted menu item's description, each dialog's or control's own keys, the size/move
+  keys.
+- Options → Colors (radio buttons) switches the theme live; Options → Editor sets tab size,
+  tab characters and auto indent for every window. Not saved between runs yet (M3).
+- Close and Exit prompts per window. Exit goes front to back and closes nothing until every
+  answer is in, so Cancel leaves everything as it was.
+
+Smaller decisions are in PLAN.md ("Choices made in M2"): Ctrl+W/Ctrl+F4 close, F3 stays
+Open, new windows step in one cell, an untouched NONAME gives way to an opened file.
+
+Testing: unit tests 104 → 135 (wildcards, tile/cascade coverage and overlap for 1-12
+windows, resize fitting, drag clamping). End-to-end 42 → 95 checks, five new scenarios:
+several windows (F6, Alt+2, Tile, Save all, close with prompt), menus by keyboard and
+mouse plus the window list, the file dialog (filter, into a folder, open from the list,
+relative path), Options (theme recolours the screen, tab size changes what Tab inserts)
+with exit prompts across two files, and mouse window handling (resize, move, double-click
+zoom, zoom box, Ctrl+F5, close box, Ctrl+W to an empty desktop). All green twice. The
+clipboard scenario skipped itself both runs because the clipboard held rich content; the
+paste code didn't change, only its routing to the active window. Snapshots checked in the
+browser pane: menus, file dialog, Options dialogs and tiled windows all look like TV.
+
+About 6,760 source lines now (+2,400) and 1,370 of tests. Clean at /W4.

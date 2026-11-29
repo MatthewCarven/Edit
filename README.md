@@ -1,13 +1,14 @@
 # Edit
 
-A text editor for the terminal in the spirit of Borland's Turbo C++ DOS IDE:
-blue windows with double-line frames, grey dialogs, green buttons, both
-modern and Borland keys. Written in C++20 with no dependencies; one small
-`edit.exe`.
+A multi-window text editor for the terminal in the spirit of Borland's
+Turbo C++ DOS IDE: a desktop of blue windows with double-line frames, a
+menu bar, grey dialogs, green buttons, both modern and Borland keys.
+Written in C++20 with no dependencies; one small `edit.exe`.
 
-**Status: milestone 1 of 4** (see [PLAN.md](PLAN.md)). One editor window
-with full editing, the Windows clipboard, undo/redo, Borland blocks, mouse
-and file handling. Multiple windows and menus arrive in M2.
+**Status: milestone 2 of 4** (see [PLAN.md](PLAN.md)). The Borland desktop:
+any number of windows that move, resize, zoom, tile and cascade; menus; a
+file dialog with a folder and drive browser; Options for the theme and tab
+settings. Search, syntax colouring and saved settings arrive in M3.
 
 ## Build
 
@@ -25,12 +26,13 @@ build.cmd all      all of the above
 ## Run
 
 ```
-build\edit.exe [file]
-build\edit.exe --theme=dark notes.txt
+build\edit.exe [file...]
+build\edit.exe --theme=dark notes.txt todo.txt
 ```
 
-A file that doesn't exist yet opens empty and is created on the first save.
-Press **F1** inside Edit for the full key list.
+Each file opens in its own window. A file that doesn't exist yet opens
+empty and is created on the first save. Press **F1** inside Edit for the
+full key list, or **F10** for the menus.
 
 | | Modern | Borland |
 |---|---|---|
@@ -39,10 +41,29 @@ Press **F1** inside Edit for the full key list.
 | Copy / Cut / Paste | Ctrl+C / Ctrl+X / Ctrl+V | Ctrl+Ins / Shift+Del / Shift+Ins |
 | Undo / Redo | Ctrl+Z / Ctrl+Y | Alt+Backspace / Alt+Shift+Backspace |
 | Select | Shift + movement, mouse drag | Ctrl+K B ... Ctrl+K K |
+| Menus | | F10, Alt+F / E / S / W / O / H |
+| Next / previous window | | F6 / Shift+F6, Alt+1 ... Alt+9 |
+| Window list | | Alt+0 |
+| Zoom / move and resize | | F5 / Ctrl+F5 |
+| Close window | Ctrl+W, Ctrl+F4 | Alt+F3 |
 | Exit | | Alt+X |
 
 ## What it does today
 
+- The desktop: any number of overlapping windows with drop shadows, each
+  numbered 1-9. Drag a title to move a window, its bottom-right corner to
+  resize, double-click the title (or F5) to zoom; Ctrl+F5 moves and resizes
+  from the keyboard. Window menu: Tile, Cascade, Close all, List.
+- Menus (File, Edit, Search, Window, Options, Help) by F10, Alt+letter or
+  mouse, with key shortcuts shown and items greyed when they can't apply.
+  The status line follows what you're doing: key hints, the highlighted
+  menu item's description, or the keys for the dialog in front.
+- File dialog for Open and Save As: a list of folders, files and drives;
+  Enter on a folder goes into it, a pattern like `*.txt;*.md` filters.
+  Opening a file that's already open brings its window forward.
+- "Save changes?" when closing a modified window and on exit (each file in
+  turn, Cancel stays), Save all, and Options for the theme (Classic or Dark)
+  and the tab size, tab characters and auto indent.
 - Editing: insert/overwrite, smart Home, word movement, auto-indent,
   indent/unindent selected lines with Tab/Shift+Tab, Backspace removes an
   indent level, delete word/line, duplicate and move lines, go to line.
@@ -67,10 +88,16 @@ Press **F1** inside Edit for the full key list.
 ## Code
 
 ```
-src/platform/   console_win32.cpp: keys, mouse, paste bursts, output, clipboard
-src/tv/         the Turbo Vision-style framework: screen, views, dialogs, themes
+src/platform/   console_win32.cpp: keys, mouse, paste bursts, output, clipboard,
+                directory listing
+src/tv/         the Turbo Vision-style framework: screen, themes, menus
+                (menu.cpp), control-based dialogs (dialog.cpp), the file
+                dialog, ready-made message/input boxes (dialogs.cpp), and
+                window arrangement (layout.cpp)
 src/editor/     TextBuffer, Document (file I/O + undo), EditorView, commands
-src/app/        EditApp (main loop, file commands), Keymap
+src/app/        EditApp (main loop, menus, file and window commands),
+                Desktop (the windows), Keymap
+src/util/       UTF conversions, file name patterns
 tests/          tests.cpp (unit), ptydrive.cpp (end-to-end via ConPTY)
 ```
 

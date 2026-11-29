@@ -32,6 +32,10 @@ class EditorView : public tv::View {
   Pos cursorPos() const { return cur_; }
   bool overwrite() const { return overwrite_; }
   bool hasSelection() const { return cur_ != anchor_; }
+  bool canCopy() const {
+    Pos a, b;
+    return activeRange(a, b);
+  }
 
   // Status-line messages (text, isError).
   std::function<void(const std::u32string&, bool)> onMessage;
@@ -41,6 +45,8 @@ class EditorView : public tv::View {
   bool autoIndent = true;
   int windowNumber = 1;
   bool active = true;
+  bool zoomed = false;    // shows the restore icon instead of the zoom icon
+  bool dragging = false;  // being moved or resized: drawn with a thin green frame
 
  private:
   tv::Rect textRect() const;

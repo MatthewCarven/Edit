@@ -1,7 +1,7 @@
 #pragma once
-// Modal dialogs in the Turbo Vision style: grey box, double frame, green
-// buttons with shadows. M1 has message boxes, an input box and a text viewer;
-// M2 grows these into a general dialog framework.
+// Ready-made modal dialogs in the Turbo Vision style: grey box, double
+// frame, green buttons with shadows. Message boxes, a one-line input box and
+// a text viewer. Dialogs built from controls are in tv/dialog.h.
 
 #include <string>
 #include <vector>
@@ -43,6 +43,7 @@ class MessageDialog : public ModalView {
   MessageDialog(const Theme& t, std::u32string title, std::u32string text, std::vector<ButtonSpec> buttons,
                 int cancelResult, int focus = 0);
   void layout(int screenW, int screenH) override;
+  std::u32string statusHint() const override { return U" ~Tab~ Next button  ~Enter~ Choose  ~Esc~ Cancel"; }
   void draw(ScreenBuffer& sb) override;
   bool handleEvent(const Event& e) override;
 
@@ -64,6 +65,7 @@ class InputDialog : public ModalView {
   void draw(ScreenBuffer& sb) override;
   bool handleEvent(const Event& e) override;
   bool cursor(int& x, int& y, bool& block) const override;
+  std::u32string statusHint() const override { return U" ~Enter~ OK  ~Esc~ Cancel  ~Tab~ Next"; }
   const std::u32string& value() const { return input_.text; }
 
  private:
@@ -81,6 +83,7 @@ class TextViewer : public ModalView {
  public:
   TextViewer(const Theme& t, std::u32string title, std::vector<std::u32string> lines);
   void layout(int screenW, int screenH) override;
+  std::u32string statusHint() const override { return U" ~↑↓~ ~PgUp~ ~PgDn~ Scroll  ~Esc~ Close"; }
   void draw(ScreenBuffer& sb) override;
   bool handleEvent(const Event& e) override;
 
@@ -93,6 +96,8 @@ class TextViewer : public ModalView {
 };
 
 // Shared by dialogs and windows.
+void drawDialogBox(ScreenBuffer& sb, const Rect& r, std::u32string_view title, const Theme& t);
+bool isCloseBox(const Rect& r, int x, int y);  // the [■] in a frame's top-left
 void drawFrameTitle(ScreenBuffer& sb, const Rect& r, std::u32string_view title, Attr a);
 void drawVScrollBar(ScreenBuffer& sb, int x, int y, int h, int pos, int max, const Theme& t);
 void drawHScrollBar(ScreenBuffer& sb, int x, int y, int w, int pos, int max, const Theme& t);

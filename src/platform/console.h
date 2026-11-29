@@ -2,9 +2,12 @@
 // The terminal: raw input in, a screen of cells out. The Windows version is
 // console_win32.cpp; a Linux/ANSI version can implement the same interface.
 
+#include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "tv/event.h"
 #include "tv/screen.h"
@@ -45,5 +48,17 @@ class Console {
 // The system clipboard. Text uses '\n' line breaks on this side.
 bool clipboardSet(std::u32string_view text);
 bool clipboardGet(std::u32string& text);
+bool clipboardHasText();
+
+// Directory listing for the file dialog. Hidden and system entries are left
+// out, as `dir` does by default.
+struct DirEntry {
+  std::u32string name;
+  bool dir = false;
+  std::uint64_t size = 0;
+  std::int64_t mtime = 0;  // seconds since 1970, UTC
+};
+bool listDirectory(const std::filesystem::path& dir, std::vector<DirEntry>& out, std::u32string& error);
+std::vector<std::u32string> driveRoots();  // "C:\", "D:\", ...
 
 }  // namespace plat

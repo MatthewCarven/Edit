@@ -857,17 +857,22 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
   const tv::Rect r = bounds;
   if (r.w < 8 || r.h < 3) return;
   const TextBuffer& b = doc_->buf;
-  const tv::Attr frameAttr = active ? T.frameActive : T.framePassive;
+  const tv::Attr frameAttr = dragging ? T.frameDrag : active ? T.frameActive : T.framePassive;
 
   sb.fill(r, U' ', T.text);
-  sb.frame(r, frameAttr, active);
-  tv::drawFrameTitle(sb, r, doc_->displayName(), active ? T.title : T.framePassive);
-  if (active) {
+  sb.frame(r, frameAttr, active && !dragging);
+
+  // Title: the full path, as Turbo C++ shows it, or just the name if the
+  // path won't fit between the frame icons.
+  std::u32string title = doc_->untitled() ? doc_->displayName() : doc_->path.u32string();
+  if (static_cast<int>(title.size()) > r.w - 12) title = doc_->displayName();
+  tv::drawFrameTitle(sb, r, title, dragging ? T.frameDrag : active ? T.title : T.framePassive);
+  if (active && !dragging) {
     sb.put(r.x + 2, r.y, U'[', frameAttr);
     sb.put(r.x + 3, r.y, U'■', T.frameIcon);
     sb.put(r.x + 4, r.y, U']', frameAttr);
     sb.put(r.right() - 5, r.y, U'[', frameAttr);
-    sb.put(r.right() - 4, r.y, U'↕', T.frameIcon);
+    sb.put(r.right() - 4, r.y, zoomed ? U'↕' : U'↑', T.frameIcon);
     sb.put(r.right() - 3, r.y, U']', frameAttr);
   }
   if (windowNumber > 0 && windowNumber < 10) {
@@ -892,7 +897,8 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
   };
 
   int widest = 0;
-  sb.setClip(t);
+  const tv::Rect outerClip = sb.clip();
+  sb.setClip(t.intersect(outerClip));
   for (int row = 0; row < t.h; ++row) {
     const int li = top_ + row;
     if (li >= b.lineCount()) break;
@@ -916,9 +922,9 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
     }
     widest = std::max(widest, vx);
   }
-  sb.resetClip();
+  sb.setClip(outerClip);
 
-  if (active) {
+  if (active && !dragging) {
     tv::drawVScrollBar(sb, r.right() - 1, t.y, t.h, top_, maxTop(), T);
     const int hx0 = r.x + 18;
     const int hw = r.right() - 1 - hx0;

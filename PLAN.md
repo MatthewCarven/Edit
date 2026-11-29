@@ -33,17 +33,22 @@ build.cmd     finds vcvars64 via vswhere, runs cl /std:c++20 /utf-8 /O2 /W4 /EHs
 ```
 
 **Views, as in Turbo Vision.** Everything on screen is a `View` with bounds, a draw method and
-an event handler. A `Group` holds child views (Desktop → Windows → EditorView + ScrollBars).
-Events route three ways:
-- **Keyboard** goes to the focused view along the focus chain, and bubbles up if unhandled.
-- **Mouse** goes to the topmost view under the pointer.
-- **Commands** (cmSave, cmCopy, cmTile…) are broadcast or sent along the focus chain. Menus and
-  the status line only *emit* commands, so every action exists once and can be bound to any key.
+an event handler. As built (M2), the app owns a `Desktop` of edit windows (back to front; the
+last is active), the `MenuBar` and the status line. Modal things (menus, dialogs, size/move
+mode) are `ModalView`s run by one loop that draws the desktop underneath them. Events route:
+- **Keyboard** goes to the modal view if one is up, else through the keymap to a command, else
+  to the active window as typing.
+- **Mouse** goes to the menu bar, the status line, or the topmost window under the pointer; a
+  window frame handles move, resize, zoom and close itself.
+- **Commands** (`Cmd`) are what keys, menus and status hints all produce, so every action exists
+  once and can be bound to anything.
+Dialogs are built from controls (`tv/dialog.h`: Label, InputField, Button, CheckBoxes,
+RadioButtons, ListBox, StaticText) with Tab order, Alt+letter hot keys and a default button.
 
-**Screen.** A grid of cells (code point + colour attribute). Each frame is drawn into a back
-buffer, diffed against the last frame, and only changed runs are written out
-(`WriteConsoleOutputW`). The classic Borland palette is the 16-colour console palette, so that
-theme is exact. Drop shadows are drawn by dimming the cells beneath a window.
+**Screen.** A grid of cells (code point + 24-bit colour). Each frame is drawn into a back
+buffer, diffed against the last frame, and only changed runs are written, as VT sequences.
+Exact Borland EGA colours whatever the terminal's scheme. Drop shadows recolour the cells beneath
+a window.
 
 **Text buffer.** `std::vector<std::u32string>`, one entry per line: simple to edit and index by
 column, and fine for files into the tens of MB. Load/save as UTF-8 (BOM kept if present), with
@@ -85,7 +90,11 @@ the Options menu switch is still M2). Tested end to end through ConPTY (`build.c
 - Status line: line:col, modified marker, INS/OVR, CRLF/LF, encoding
 - Unit tests for TextBuffer and UndoStack (a small test exe, no framework)
 
-### M2: the Borland desktop
+### M2: the Borland desktop (done 2026-11-29)
+Built as planned. Also: Save all, Options → Editor (tab size, tab characters, auto indent),
+Help → About, several files on the command line, and opening a file that's already open
+brings its window forward. The Search menu shows Find/Replace greyed until M3. Settings
+aren't saved between runs yet (the config file is M3).
 - Desktop with a textured background; multiple overlapping Windows with double-line frames, title,
   window number, close box `[■]`, zoom box `[↑]`, scroll bars, drop shadows
 - Move/resize by mouse drag and by keyboard (Ctrl+F5); Zoom (F5), Next/Prev (F6/Shift+F6),
@@ -114,7 +123,7 @@ the Options menu switch is still M2). Tested end to end through ConPTY (`build.c
 
 ## Keymap
 
-As built in M1 (`src/app/keymap.cpp`); rows marked *M2+* are still planned.
+As built (`src/app/keymap.cpp`); rows marked *M3* are still planned.
 
 | Action | Modern | Borland |
 |---|---|---|
@@ -134,10 +143,12 @@ As built in M1 (`src/app/keymap.cpp`); rows marked *M2+* are still planned.
 | Go to line | Ctrl+G | |
 | Quick moves | Ctrl+Home/End, Ctrl+PgUp/PgDn | Ctrl+Q S D R C E X B K |
 | Help / Exit | F1 | Alt+X |
-| *M2+* Find / Replace / Again | Ctrl+F / Ctrl+H / F3 | Ctrl+Q F / Ctrl+Q A / Ctrl+L |
-| *M2+* Zoom / Next window / Size-move | | F5 / F6 / Ctrl+F5 |
-| *M2+* Close window | | Alt+F3 |
-| *M2+* Menu | | F10, Alt+letter |
+| Menu | | F10, Alt+F / E / S / W / O / H |
+| Zoom / Size-move | | F5 / Ctrl+F5 |
+| Next / previous window | | F6 / Shift+F6 |
+| Window 1-9 / window list | | Alt+1 ... Alt+9 / Alt+0 |
+| Close window | Ctrl+W, Ctrl+F4 | Alt+F3 |
+| *M3* Find / Replace / Again | Ctrl+F / Ctrl+H / F3 | Ctrl+Q F / Ctrl+Q A / Ctrl+L |
 
 Choices made in M1:
 - **Ctrl+Y is Redo**, not WordStar's delete-line, so delete line moved to Ctrl+Shift+Y.
@@ -146,3 +157,16 @@ Choices made in M1:
 - **F3 is Open** for now (Borland). In M2, when Find arrives, F3 may become Find Next
   (modern) with Open on Ctrl+O only: to decide then.
 - Ctrl+W (close window) is free in conhost, but some terminals use it: to decide in M2.
+
+Choices made in M2:
+- **Ctrl+W closes the window** (and Ctrl+F4, as in Windows), beside Borland's Alt+F3. Windows
+  Terminal doesn't bind Ctrl+W by default (its close-pane is Ctrl+Shift+W).
+- **F3 stays Open** until Find arrives in M3.
+- **Tile** picks columns and rows so each tile is about 3:1 in cells, so two windows go side
+  by side on a wide terminal and one above the other on a tall one.
+- **New windows step in one cell** from the last, all reaching the desktop's bottom right,
+  so every title stays visible. The first window fills the desktop, and keeps filling it when
+  the terminal is resized.
+- **An untouched NONAME window gives way** to a file you open, as Turbo C++ did.
+- **Exit asks about each modified file in turn**, front window first; Cancel at any point
+  stays in Edit with nothing closed.

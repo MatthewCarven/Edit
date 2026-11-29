@@ -1,6 +1,6 @@
 #pragma once
-// Every action Edit can take. Keys, menus (M2) and the status line all
-// produce these, so an action exists once and can be bound to anything.
+// Every action Edit can take. Keys, menus and the status line all produce
+// these, so an action exists once and can be bound to anything.
 
 enum class Cmd {
   None,
@@ -67,6 +67,25 @@ enum class Cmd {
   SaveAs,
   Exit,
   Help,
+
+  // Files and windows (M2).
+  SaveAll,
+  Close,
+  CloseAll,
+  Zoom,
+  NextWindow,
+  PrevWindow,
+  Tile,
+  Cascade,
+  SizeMove,
+  WindowList,
+  Menu,
+  OptionsEditor,
+  OptionsColors,
+  About,
+  Find,         // M3
+  Replace,      // M3
+  SearchAgain,  // M3
 };
 
 inline bool isMovement(Cmd c) { return c >= Cmd::CharLeft && c <= Cmd::GotoBlockEnd; }

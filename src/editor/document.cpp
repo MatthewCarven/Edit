@@ -89,7 +89,10 @@ bool Document::save(const fs::path& p, std::u32string& error, bool& fellBack) {
 }
 
 std::u32string Document::displayName() const {
-  return path.empty() ? std::u32string(U"NONAME00.TXT") : path.filename().u32string();
+  if (!path.empty()) return path.filename().u32string();
+  const int n = untitledNumber % 100;
+  return U"NONAME" + std::u32string(1, static_cast<char32_t>(U'0' + n / 10)) +
+         std::u32string(1, static_cast<char32_t>(U'0' + n % 10)) + U".TXT";
 }
 
 void Document::beginStep(EditKind kind, SelState before, bool tryMerge) {

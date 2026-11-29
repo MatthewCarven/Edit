@@ -28,25 +28,7 @@ std::vector<std::u32string> wrap(std::u32string_view text, int width) {
   return out;
 }
 
-char32_t hotKeyOf(std::u32string_view label) {
-  const std::size_t t = label.find(U'~');
-  if (t == std::u32string_view::npos || t + 1 >= label.size()) return 0;
-  char32_t c = label[t + 1];
-  if (c >= U'a' && c <= U'z') c -= 32;
-  return c;
-}
-
-// The key's letter, uppercase, whether or not Alt is held.
-char32_t pressedLetter(const KeyEvent& k) {
-  if (k.mods & ModCtrl) return 0;
-  if (k.ch) {
-    char32_t c = k.ch;
-    if (c >= U'a' && c <= U'z') c -= 32;
-    return c;
-  }
-  if ((k.mods & ModAlt) && k.code >= 'A' && k.code <= 'Z') return k.code;
-  return 0;
-}
+}  // namespace
 
 void drawDialogBox(ScreenBuffer& sb, const Rect& r, std::u32string_view title, const Theme& t) {
   sb.fill(r, U' ', t.dlgText);
@@ -59,8 +41,6 @@ void drawDialogBox(ScreenBuffer& sb, const Rect& r, std::u32string_view title, c
 }
 
 bool isCloseBox(const Rect& r, int x, int y) { return y == r.y && x >= r.x + 2 && x <= r.x + 4; }
-
-}  // namespace
 
 void drawFrameTitle(ScreenBuffer& sb, const Rect& r, std::u32string_view title, Attr a) {
   if (title.empty() || r.w < 12) return;
@@ -291,7 +271,7 @@ bool MessageDialog::handleEvent(const Event& e) {
       default:
         break;
     }
-    if (const char32_t c = pressedLetter(k)) {
+    if (const char32_t c = letterOf(k)) {
       for (const auto& b : buttons_) {
         if (hotKeyOf(b.label) == c) {
           result = b.result;

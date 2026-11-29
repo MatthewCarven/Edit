@@ -106,4 +106,12 @@ int hotTextWidth(std::u32string_view s) {
   return static_cast<int>(std::count_if(s.begin(), s.end(), [](char32_t c) { return c != U'~'; }));
 }
 
+char32_t hotKeyOf(std::u32string_view label) {
+  const std::size_t t = label.find(U'~');
+  if (t == std::u32string_view::npos || t + 1 >= label.size()) return 0;
+  char32_t c = label[t + 1];
+  if (c >= U'a' && c <= U'z') c -= 32;
+  return c;
+}
+
 }  // namespace tv

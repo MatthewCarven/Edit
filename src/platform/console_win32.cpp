@@ -666,4 +666,49 @@ bool clipboardGet(std::u32string& text) {
   return ok;
 }
 
+bool clipboardHasText() { return IsClipboardFormatAvailable(CF_UNICODETEXT) != 0; }
+
+// --- directories ---
+
+bool listDirectory(const std::filesystem::path& dir, std::vector<DirEntry>& out, std::u32string& error) {
+  out.clear();
+  std::wstring pattern = dir.wstring();
+  if (!pattern.empty() && pattern.back() != L'\\' && pattern.back() != L'/') pattern += L'\\';
+  pattern += L'*';
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr,
+                              FIND_FIRST_EX_LARGE_FETCH);
+  if (h == INVALID_HANDLE_VALUE) {
+    const DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_NO_MORE_FILES) return true;  // an empty drive
+    error = e == ERROR_ACCESS_DENIED ? U"Access is denied." : e == ERROR_PATH_NOT_FOUND ? U"No such folder."
+                                                                                       : U"Can't read that folder.";
+    return false;
+  }
+  do {
+    const std::wstring name = fd.cFileName;
+    if (name == L"." || name == L"..") continue;
+    if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
+    DirEntry d;
+    d.name = utf::fromWide(name);
+    d.dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    d.size = (static_cast<std::uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+    const std::uint64_t ft =
+        (static_cast<std::uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+    d.mtime = static_cast<std::int64_t>(ft / 10000000ULL) - 11644473600LL;
+    out.push_back(std::move(d));
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  return true;
+}
+
+std::vector<std::u32string> driveRoots() {
+  std::vector<std::u32string> out;
+  const DWORD mask = GetLogicalDrives();
+  for (int i = 0; i < 26; ++i) {
+    if (mask & (1u << i)) out.push_back(std::u32string(1, static_cast<char32_t>(U'A' + i)) + U":\\");
+  }
+  return out;
+}
+
 }  // namespace plat
