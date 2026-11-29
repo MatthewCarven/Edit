@@ -225,3 +225,19 @@ in a test patch (caught before running; raw strings now). The `cd` trap bit once
 `cd build/pty && …` moved the primary directory.
 
 About 9,960 source lines now (+1,290) and 2,230 of tests (+520). Clean at /W4.
+
+## 2026-11-29: on GitHub
+
+Matthew made https://github.com/MatthewCarven/Edit (public, empty) and asked for the README
+to be got ready too. Added the remote and pushed master; gh is logged in as him and the
+credential manager handled it. Checked first that nothing private goes out: the only local
+path in the repo (TESTLOG's run command) is now relative, and his other public repos already
+carry the same commit email.
+
+The README is now a front page: what Edit is, two screenshots, features, getting it (build
+from source; the exe is self-contained), keys, status, then building and testing. The
+screenshots are real: a new end-to-end scene tiles demo.cpp and words.py with the Search menu
+open (classic) and with the Find dialog (dark), writes each screen as its own HTML page, and
+`tests\readme-shots.ps1` renders them with headless Chrome (a throwaway profile) at 2x.
+Cascadia Mono at line-height 1.15: at 1.2 thin dark lines showed between rows. End-to-end
+checks 204 → 210, all green; the README renders on GitHub with both images.
