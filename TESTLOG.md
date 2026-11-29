@@ -32,6 +32,12 @@ do something to the terminal instead:
 - [ ] Alt+Shift+Up/Down/Left/Right (added with M3 part 2: they select a column block; WT
       binds them to resizing panes, which should pass them on when there's only one pane)
 
+## Releases
+
+- [ ] v0.4.0: download edit.exe from https://github.com/MatthewCarven/Edit/releases/tag/v0.4.0
+      and run it. Does SmartScreen warn (it isn't code-signed)? Does it start from a
+      folder with no edit.ini, and open a file?
+
 ## M1: the editor core
 
 - [ ] Typing, Enter keeps the indent, Tab / Shift+Tab, Backspace removes an indent level

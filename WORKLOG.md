@@ -259,3 +259,7 @@ real-clipboard scenario, which skips itself on Matthew's laptop because his clip
 always holds rich content, ran on the runner (an empty clipboard), so CI now covers it:
 216 there against 210 locally. ConPTY works on hosted runners as it does here. README has
 the CI badge and a note on tagging a release. No release made yet: Matthew's call.
+
+Published v0.4.0 at Matthew's say-so: the tag run built, tested (all green) and released
+edit.exe plus edit-v0.4.0-windows-x64.zip; the downloaded exe runs ("Edit 0.4 (M3)"). The
+release notes are GitHub's generated changelog link only. README now points at the release.

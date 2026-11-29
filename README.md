@@ -60,8 +60,13 @@ example `F3 = SearchAgain`. The file lists every command name.
 
 ## Getting it
 
-There's no download yet: build it from source. You need Windows 10 (1809 or
-later) or Windows 11, and Visual Studio 2022 or later with the "Desktop
+Download `edit.exe` from the [latest release](https://github.com/MatthewCarven/Edit/releases/latest).
+It's self-contained (the only DLLs it uses come with Windows), so put it
+anywhere, such as a folder on your PATH. It needs Windows 10 (1809 or later)
+or Windows 11. The exe isn't code-signed, so Windows SmartScreen may warn the
+first time you run a downloaded copy ("More info", then "Run anyway").
+
+To build it yourself you need Visual Studio 2022 or later with the "Desktop
 development with C++" workload. `build.cmd` finds the compiler itself, so no
 Developer Prompt is needed:
 
@@ -69,8 +74,7 @@ Developer Prompt is needed:
 build.cmd
 ```
 
-That makes `build\edit.exe`. It's self-contained (the only DLLs it uses come
-with Windows), so you can copy it anywhere, such as a folder on your PATH.
+That makes `build\edit.exe`.
 
 Edit works best in Windows Terminal but also runs in the classic console.
 It's unrelated to Microsoft's own `edit` command; if your Windows has that
