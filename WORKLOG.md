@@ -159,3 +159,69 @@ EOF"), on top of the backslash mangling noted in M2; scripts now go in scratchpa
 `quoted()` as a helper name collided with std::quoted through ADL on u32string.
 
 About 8,670 source lines now (+1,900) and 1,710 of tests. Clean at /W4.
+
+## 2026-11-29: M3 part 2: columns, views, session, recovery, wide characters
+
+A side session started from the M3 part 1 session, to finish M3. All seven pieces were
+built; none turned out much bigger than planned, so nothing was skipped.
+
+Built:
+- **Wide characters** (`utf::charWidth`, a Unicode 16 table of East Asian Wide/Fullwidth
+  and emoji ranges). `ScreenBuffer` marks a wide character's right half with code point 0
+  and blanks the other half whenever either is drawn over, so the grid always matches what
+  the terminal shows; `text()`/`hotText()` count cells. The console writer starts a run at
+  a wide character's left half and skips right halves. The editor's column maths moved
+  into `editor/columns.cpp` (tabs and wide characters), used for drawing, the cursor,
+  Up/Down and mouse clicks. Frame titles truncate by cells.
+- **Column blocks**: Alt+Shift+arrows, Alt+drag, and Ctrl+K N (turns the selection into a
+  column, then Shift+arrows grow it). The selection is kept in cells, so it reaches past
+  short lines. Copy, Cut, Del, Paste (with a column-shaped internal clipboard; a paste of
+  exactly that text, including Windows Terminal's typed-in paste, pastes the column), one
+  undo step each. Highlighted as a rectangle.
+- **Views sharing a document**: `EditWindow` holds a `shared_ptr<Document>`; `Document`
+  reports every insert/erase (undo and redo too) to its views (`DocObserver`), skipping the
+  one that made it. Each view moves its cursor, selection, block, bookmarks, drag anchors
+  and top line. Window > New view; titles `:1`/`:2`; closing one of several views doesn't
+  ask; exit and Save all handle a shared file once.
+- **Clipboard window** (Edit > Show clipboard): a read-only "special" document, refreshed
+  when `GetClipboardSequenceNumber` changes. Edits, Replace and Save say it's read-only.
+- **Last session**: `[session]` in edit.ini (restore flag, terminal size, one `window =
+  x,y,w,h,zoomed,line,col,top,file` line per window), written on Alt+X and on a console
+  close, restored when Edit starts with no files (scaled with `fitToArea`; a file in two
+  windows comes back as two views). Options > Editor gained "Reopen files from last time".
+- **Recovery**: the ctrl handler now only signals an event on CTRL_CLOSE_EVENT and waits
+  (4.5 s) for the main thread, which gets `EventType::Close` from `poll()` (also inside
+  modal loops), writes `<file>.edit-recover` for modified files (unnamed ones beside
+  edit.ini), saves the session, restores the console and exits. Opening the file offers
+  Recover / Discard / Cancel; unnamed ones come back as NONAME windows by themselves.
+- **Drag auto-scroll**: while a selection drag is held outside the text, the main loop
+  polls every 50 ms and replays the last mouse position.
+- Also: `EDIT_CLIPBOARD=private` gives Edit a clipboard of its own (for the tests), and
+  `EDIT_OUT` lets build.cmd build and test another exe name.
+
+Matthew was running `build\edit.exe` (the M3 part 1 build, with notes.txt todo.txt: the
+TESTLOG command) the whole time, so the exe couldn't be replaced. I left it alone and built
+and tested `build\edit-dev.exe` through the new `EDIT_OUT` instead. His `build\edit.exe` is
+still the M3 part 1 build until the next `build.cmd` after he closes it.
+
+Testing: unit 213 → 267 checks (widths, the wide-cell grid, column spans/copy/paste plans,
+observers in undo/redo order, recovery round trip in Windows-1252, the session section with
+a comma in a path and a bad line, new keys). End-to-end 135 → 204 checks, six new
+scenarios: wide characters (cells, the right edge, End, Right, Down), column blocks (keys,
+copy/paste shape, one-step undo, Alt+drag + Del, Ctrl+K N + Shift+Down + cut, a terminal
+paste burst, the clipboard window updating and refusing edits), two views (titles, live
+update when tiled, the other view's cursor and bookmark following, no prompt closing one,
+one prompt on exit), auto-scroll (a drag held still below the window reached line 48 of
+200 in 1.2 s), session restore (places, zoom, cursor; turning it off), recovery (closing
+the pseudo console as a terminal does, both kinds of recovery file, Recover, Ctrl+Z back
+to the saved text, Discard, Cancel). The real-clipboard scenario skipped itself again (the
+clipboard held rich content); the new clipboard tests use the private clipboard, so they
+ran. The three failures on the first run were my own wrong expectations (the scroll bar
+sits on that row's edge; seven cells, not eight; a missing settle), not Edit.
+
+Snags: the Bash-heredoc backslash trap again (a config.cpp patch refused to apply, as the
+edit helper is meant to; config.h had gone in) and Python string escapes cooking C++ escapes
+in a test patch (caught before running; raw strings now). The `cd` trap bit once more: a
+`cd build/pty && …` moved the primary directory.
+
+About 9,960 source lines now (+1,290) and 2,230 of tests (+520). Clean at /W4.

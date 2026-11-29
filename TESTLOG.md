@@ -29,6 +29,8 @@ do something to the terminal instead:
 - [ ] F5, F6, Ctrl+F5
 - [ ] Alt+Up / Alt+Down (move a line; WT binds Alt+arrows to pane focus)
 - [ ] Ctrl+F, Ctrl+H, Ctrl+L, Ctrl+] (M3 will use these: nothing should happen yet)
+- [ ] Alt+Shift+Up/Down/Left/Right (added with M3 part 2: they select a column block; WT
+      binds them to resizing panes, which should pass them on when there's only one pane)
 
 ## M1: the editor core
 
@@ -87,3 +89,28 @@ do something to the terminal instead:
       [keys], restart: F3 now finds the next match. A typo there is reported at start
 - [ ] File menu lists recently opened files; Alt+F then 1 opens the newest
 - [ ] F1 help shows the new Search, bookmark and settings sections
+
+### M3 part 2
+
+- [ ] Column block with Alt+Shift+arrows: a rectangle lights up, past the ends of short lines
+- [ ] Column block with Alt+drag; and Ctrl+K N on a Shift+arrow selection, then Shift+Down
+- [ ] Ctrl+C a column, paste it elsewhere with Ctrl+V: it goes in as a column. Ctrl+Z undoes it
+      in one step
+- [ ] Paste a copied column into Notepad: plain lines. Copy something in Notepad, paste in
+      Edit: ordinary paste again
+- [ ] Del and Ctrl+X on a column; Shift+Ins pastes a column too
+- [ ] Window > New view: a second window on the same file, titles :1 and :2. Type in one,
+      watch the other; set a bookmark in one and add lines above it in the other
+- [ ] Close one of two views of a modified file: no question. Close the last: "Save?"
+- [ ] Edit > Show clipboard: a Clipboard window; copy something in another program and see it
+      update; typing in it says read-only
+- [ ] Quit with a few windows open (one zoomed, cursors somewhere), start `edit.exe` with no
+      files: they all come back in place. Options > Editor > Reopen files from last time off:
+      they don't
+- [ ] **Worth trying soon:** type in a file without saving, plus a new NONAME file, then close
+      the Windows Terminal tab with its X. Start Edit again: it offers the changes back
+      (Recover / Discard / Cancel) and the NONAME file comes back by itself. Also try closing
+      a classic console window (conhost) the same way
+- [ ] CJK and emoji in a file (e.g. 中文 and 😀): the cursor lands on them right, the rest of
+      the line and the window's right edge stay in place, End and Up/Down keep the column
+- [ ] Drag a selection below the window and hold the mouse still: it keeps scrolling

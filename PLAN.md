@@ -52,14 +52,20 @@ a window.
 
 **Text buffer.** `std::vector<std::u32string>`, one entry per line: simple to edit and index by
 column, and fine for files into the tens of MB. Load/save as UTF-8 (BOM kept if present), with
-each file's own line ending (CRLF or LF) detected and preserved. Wide (CJK/emoji) cell widths
-come later.
+each file's own line ending (CRLF or LF) detected and preserved. Columns on screen count cells:
+tabs to the next stop, CJK and emoji two cells each (a wcwidth-style table, M3).
+
+**Documents and views.** A `Document` (text, file, undo) can be shown by several `EditorView`s
+(Window > New view). Every insert and erase, undo and redo included, is reported to each view
+but the one making it, which moves its cursor, selection, block, bookmarks and scroll position
+to stay on the same text.
 
 **Undo.** A stack of insert/delete records with cursor state. Consecutive typing groups into one
 step; every edit command (paste, block indent, replace-all) is one step.
 
 **Clipboard.** The Windows clipboard (`CF_UNICODETEXT`), so copy/paste works with other apps.
-Plus an internal copy for column blocks.
+Plus an internal copy for column blocks: a paste of exactly the text a column copy put on the
+clipboard pastes the column.
 
 ## Known hazards
 
@@ -105,12 +111,13 @@ aren't saved between runs yet (the config file is M3).
   message boxes; "Save changes to X?" on close and on exit
 - Themes: Classic and Dark, switch in Options → Colors
 
-### M3: power editing (part 1 done 2026-11-29)
+### M3: power editing (done 2026-11-29)
 Split in two sessions (2026-11-29), it's the biggest milestone. **Part 1**: Find / Replace /
 Search again, syntax highlighting, bookmarks, bracket matching, the config file (with key
 overrides) and recent files. **Part 2**: column blocks, multiple views of one file, the
 clipboard window, restoring the last session, a recovery file when the console is closed,
-wide characters, drag auto-scroll.
+wide characters, drag auto-scroll. All built; block indent/unindent and duplicate/move line
+came in M1.
 - Find, Replace (match case, whole words, regex, direction, scope), Find Next F3, Go to line
 - Mouse in the editor: click, drag-select, double-click word, triple-click line, wheel
 - Column/block selection (Alt+drag, Alt+Shift+arrows); block indent/unindent; bookmarks
@@ -128,7 +135,7 @@ wide characters, drag auto-scroll.
 
 ## Keymap
 
-As built (`src/app/keymap.cpp`); rows marked *M3* are still planned.
+As built (`src/app/keymap.cpp`).
 
 | Action | Modern | Borland |
 |---|---|---|
@@ -139,6 +146,7 @@ As built (`src/app/keymap.cpp`); rows marked *M3* are still planned.
 | Undo | Ctrl+Z | Alt+Backspace |
 | Redo | Ctrl+Y, Ctrl+Shift+Z | Alt+Shift+Backspace |
 | Select | Shift+movement, mouse | Ctrl+K B / K (begin/end), T (word), L (line) |
+| Column block | Alt+Shift+arrows, Alt+drag | Ctrl+K N (selection to column and back), then Shift+arrows |
 | Block copy / move / hide / indent | | Ctrl+K C / V / H / I, U |
 | Delete word left / right | Ctrl+Backspace / Ctrl+Del | Ctrl+T |
 | Delete line / to end of line | Ctrl+Shift+Y | Ctrl+Q Y |
@@ -196,3 +204,45 @@ Choices made in M3 part 1:
 - **edit.ini lives in %APPDATA%\Edit**, unless there's one beside edit.exe (portable) or
   `EDIT_INI` / `--config=` says otherwise. It's rewritten on Options changes and when a
   file is opened or saved (the recent list); `[keys]` lines are kept as written.
+
+Choices made in M3 part 2:
+- **Column blocks are cells, not characters.** A column selection runs between two screen
+  columns and can reach past the ends of short lines. A character is in the block if it
+  starts inside it (a tab or wide character straddling an edge stays out). Copy pads each
+  line to the block's width for the internal clipboard; other programs get the lines as
+  they are. Paste pads short lines with spaces, adds lines at the end of the file if it
+  must, and leaves no trailing spaces. Deleting a column leaves the cursor at its top left.
+- **Alt+Shift+arrows** select columns, with **Ctrl+K N** as the Borland-style route in case
+  Windows Terminal keeps Alt+Shift+arrows for resizing panes: it turns the selection into a
+  column (or back), and Shift+arrows then grow the column. Any edit or plain movement ends
+  column mode. Undo restores the text, not the column shape.
+- **A column paste is recognised by its text**: if the clipboard holds exactly what the
+  last column copy put there (also when Windows Terminal pastes it as typed keys), it pastes
+  as a column; anything copied since, in Edit or elsewhere, pastes normally.
+- **New view** has no key, only the Window menu. Titles read `name:1`, `name:2` while a file
+  has more than one window. Closing one view never asks to save; exit asks once per file.
+  The clipboard window can't have a second view.
+- **The clipboard window** is a read-only desktop window titled Clipboard. It follows the
+  clipboard (Windows' change counter is checked each time round the main loop); edits,
+  Replace and Save are refused with a status message, movement and copying work.
+- **The last session** is written on Alt+X (and on a console close) as `[session]` lines in
+  edit.ini: each window's file, place, zoom, cursor and top line, back to front, plus the
+  terminal size so places scale to a different one. Restored only when Edit starts with no
+  files named. Untitled windows aren't kept (Exit has already asked about them). Turned off
+  by Options > Editor > Reopen files from last time, or `restore = no`.
+- **Recovery** happens on CTRL_CLOSE_EVENT. The handler thread only signals the main loop
+  and waits (up to 4.5 s of the 5 Windows allows); the main loop writes the recovery files
+  and the session, restores the console and exits. Named files get `<file>.edit-recover`
+  beside them, in the file's own encoding; unnamed ones get `NONAME00.TXT.edit-recover`
+  beside edit.ini and come back automatically as NONAME windows at the next start. A named
+  file's recovery is offered when it's next opened: Recover (one undo step over the saved
+  text), Discard (deletes it) or Cancel (doesn't open the file; the recovery stays). Windows
+  doesn't send the logoff and shutdown events to programs that use user32, so a logoff
+  isn't covered.
+- **Wide characters**: a hand-made table of East Asian Wide/Fullwidth and emoji-presentation
+  ranges (Unicode 16) gives two cells; everything else one, combining marks included (a
+  known gap). The screen grid marks a wide character's right half with code point 0, and
+  drawing over either half blanks the other, so the grid and the terminal never disagree.
+- **Drag auto-scroll**: while a selection drag is held outside the text, the main loop polls
+  every 50 ms instead of 500 and replays the last mouse position, which scrolls by as many
+  lines per tick as the mouse is outside the window (about 20 lines a second just below it).
