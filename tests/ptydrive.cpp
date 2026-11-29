@@ -959,6 +959,62 @@ int wmain(int argc, wchar_t** argv) {
     }
   }
 
+  // --- M3: power editing ---
+
+  // 13. Find, Search again, Replace with prompts, regex Change all, one undo.
+  std::printf("find, search again, replace, regex change all\n");
+  {
+    const fs::path f = r.work / L"find.txt";
+    r.writeFile(f, "one two one\r\nTwo one\r\nthree");
+    Pty p(100, 30);
+    if (r.launch(p, L"find.txt")) {
+      r.keys(p, ctrl('F'), 250);
+      r.check(p.term.contains("Find Text") && p.term.contains("Regular expression"), "Ctrl+F opens Find");
+      r.snap(p, "13-find-dialog");
+      r.type(p, "one");
+      r.keys(p, key(VK_RETURN), 250);
+      r.type(p, "1");  // typing replaces the found (selected) text
+      r.keys(p, ctrl('L'), 200);
+      r.type(p, "1");
+      r.keys(p, ctrl('L'), 200);
+      r.type(p, "1");
+      r.keys(p, ctrl('L'), 250);
+      r.check(p.term.contains("\"one\" not found"), "Search again says when there are no more");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "1 two 1\r\nTwo 1\r\nthree", "Find and Ctrl+L found each one in turn");
+
+      r.keys(p, ctrl('H'), 250);
+      r.check(p.term.contains("Replace Text") && p.term.contains("Change all"), "Ctrl+H opens Replace");
+      r.type(p, "two");
+      r.keys(p, key(VK_TAB), 100);
+      r.type(p, "2");
+      r.keys(p, alt('E'), 100);  // origin: entire scope
+      r.keys(p, key(VK_RETURN), 300);
+      r.check(p.term.contains("Replace this occurrence?"), "Replace asks about each match");
+      r.snap(p, "13-replace-prompt");
+      r.keys(p, press('Y', 'y'), 300);
+      r.check(p.term.contains("Replace this occurrence?"), "and then the next one");
+      r.keys(p, press('N', 'n'), 300);
+      r.check(p.term.contains("Replaced 1 occurrence"), "No skips it; the count is reported");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "1 2 1\r\nTwo 1\r\nthree", "Yes replaced the first, No left \"Two\"");
+
+      r.keys(p, ctrl('H'), 250);
+      r.type(p, "(\\w+) 1");
+      r.keys(p, key(VK_TAB), 100);
+      r.type(p, "$1-one");
+      r.keys(p, alt('R'), 100);  // regular expression on
+      r.keys(p, alt('A'), 300);  // Change all
+      r.check(p.term.contains("Replaced 2 occurrences"), "Change all replaces every match");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "1 2-one\r\nTwo-one\r\nthree", "regex groups expand in the replacement");
+      r.keys(p, ctrl('Z'), 200);
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "1 2 1\r\nTwo 1\r\nthree", "one Undo takes back the whole Change all");
+      r.exitCleanly(p);
+    }
+  }
+
   std::ofstream html(r.out / L"snapshots.html", std::ios::binary);
   html << "<!doctype html><meta charset=\"utf-8\"><title>Edit snapshots</title>"
           "<style>body{background:#222;color:#ddd;font-family:sans-serif}"

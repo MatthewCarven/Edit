@@ -9,6 +9,7 @@
 #include <string>
 
 #include "editor/document.h"
+#include "editor/search.h"
 #include "editor/text_buffer.h"
 #include "tv/layout.h"
 #include "util/utf.h"
@@ -322,6 +323,55 @@ static void testWildcards() {
   CHECK(util::hasWildcards(U"*.txt") && util::hasWildcards(U"a?.txt") && !util::hasWildcards(U"a.txt"));
 }
 
+static bool at(const SearchMatch& m, int l1, int c1, int l2, int c2) {
+  return m.a.line == l1 && m.a.col == c1 && m.b.line == l2 && m.b.col == c2;
+}
+
+static void testSearch() {
+  TextBuffer b;
+  b.setText(U"Hello world\nhello again\nHELLO");
+  const Pos end = b.endPos();
+  Searcher s;
+  std::u32string err;
+  SearchMatch m;
+
+  CHECK(s.set(U"hello", {}, err));
+  CHECK(s.find(b, {0, 0}, {0, 0}, end, false, m) && at(m, 0, 0, 0, 5));
+  CHECK(s.find(b, {0, 1}, {0, 0}, end, false, m) && at(m, 1, 0, 1, 5));  // ignores case by default
+  CHECK(s.find(b, end, {0, 0}, end, true, m) && at(m, 2, 0, 2, 5));      // backward from the end
+  CHECK(s.find(b, {1, 4}, {0, 0}, end, true, m) && at(m, 0, 0, 0, 5));   // backward: must end by `from`
+  CHECK(!s.find(b, {0, 1}, {0, 0}, {1, 3}, false, m));                   // range stops short of line 2's match
+
+  CHECK(s.set(U"hello", {true, false, false}, err));
+  CHECK(s.find(b, {0, 0}, {0, 0}, end, false, m) && at(m, 1, 0, 1, 5));  // match case
+
+  TextBuffer w;
+  w.setText(U"cat concat cat_ cat.");
+  CHECK(s.set(U"cat", {false, true, false}, err));
+  CHECK(s.find(w, {0, 0}, {0, 0}, w.endPos(), false, m) && at(m, 0, 0, 0, 3));
+  CHECK(s.find(w, {0, 1}, {0, 0}, w.endPos(), false, m) && at(m, 0, 16, 0, 19));  // whole words only
+
+  TextBuffer r;
+  r.setText(U"name = value\n😀 abc");
+  CHECK(s.set(U"(\\w+) = (\\w+)", {false, false, true}, err));
+  CHECK(s.find(r, {0, 0}, {0, 0}, r.endPos(), false, m) && at(m, 0, 0, 0, 12));
+  CHECK(s.expand(m, U"$2 = $1 ($&) $$5\\t.") == U"value = name (name = value) $5\t.");
+  CHECK(s.set(U"abc", {false, false, true}, err));
+  CHECK(s.find(r, {0, 0}, {0, 0}, r.endPos(), false, m) && at(m, 1, 2, 1, 5));  // columns count code points
+  CHECK(!s.set(U"(", {false, false, true}, err) && !err.empty());              // a bad regex says so
+  CHECK(s.set(U"^", {false, false, true}, err));
+  CHECK(!s.find(r, {0, 0}, {0, 0}, r.endPos(), false, m));                    // empty matches skipped...
+  CHECK(s.find(r, {0, 1}, {0, 0}, r.endPos(), false, m, true) && at(m, 1, 0, 1, 0));  // ...unless asked for
+  CHECK(s.expand(m, U"x\\ny") == U"x\ny");
+
+  TextBuffer u;
+  u.setText(U"Une ÉCOLE, Ъ");
+  CHECK(s.set(U"école", {}, err) && s.find(u, {0, 0}, {0, 0}, u.endPos(), false, m) && at(m, 0, 4, 0, 9));
+  CHECK(s.set(U"ъ", {}, err) && s.find(u, {0, 0}, {0, 0}, u.endPos(), false, m));
+  CHECK(s.set(U"x", {}, err) && s.expand(m, U"$1\\n") == U"$1\\n");  // plain replacements stay literal
+  CHECK(!s.set(U"", {}, err));
+}
+
 static bool overlaps(const tv::Rect& a, const tv::Rect& b) {
   return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
 }
@@ -385,6 +435,7 @@ int main() {
   testSavePointAndMergeBreak();
   testEmptyStepLeavesNoTrace();
   testFileRoundTrip();
+  testSearch();
   testWildcards();
   testTileAndCascade();
   testFitAndClamp();

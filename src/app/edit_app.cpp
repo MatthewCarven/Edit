@@ -474,9 +474,9 @@ void EditApp::command(Cmd c, bool extend) {
     case Cmd::Menu: openMenu(0, false); break;
     case Cmd::OptionsEditor: optionsEditor(); break;
     case Cmd::OptionsColors: optionsColors(); break;
-    case Cmd::Find:
-    case Cmd::Replace:
-    case Cmd::SearchAgain: showMessage(U"Find and Replace arrive in milestone 3"); break;
+    case Cmd::Find: if (w) cmdFind(); break;
+    case Cmd::Replace: if (w) cmdReplace(); break;
+    case Cmd::SearchAgain: if (w) cmdSearchAgain(); break;
     default:
       if (EditorView* ed = editor()) ed->exec(c, extend);
       break;
@@ -511,9 +511,9 @@ void EditApp::buildMenus() {
             item(U"Select ~a~ll", U"Ctrl+A", Cmd::SelectAll, U"Select the whole file"),
             item(U"~D~uplicate line", U"Ctrl+D", Cmd::DuplicateLine, U"Copy the line (or selection) below itself")}},
       Menu{U"~S~earch",
-           {item(U"~F~ind...", U"", Cmd::Find, U"Find text (coming in milestone 3)"),
-            item(U"~R~eplace...", U"", Cmd::Replace, U"Find and replace (coming in milestone 3)"),
-            item(U"~S~earch again", U"", Cmd::SearchAgain, U"Repeat the last find (coming in milestone 3)"), sep,
+           {item(U"~F~ind...", U"Ctrl+F", Cmd::Find, U"Find text, plain or a regular expression"),
+            item(U"~R~eplace...", U"Ctrl+H", Cmd::Replace, U"Find text and replace it"),
+            item(U"~S~earch again", U"Ctrl+L", Cmd::SearchAgain, U"Repeat the last Find or Replace"), sep,
             item(U"~G~o to line number...", U"Ctrl+G", Cmd::GotoLine, U"Move the cursor to a line")}},
       Menu{U"~W~indow",
            {item(U"~T~ile", U"", Cmd::Tile, U"Arrange the windows side by side"),
@@ -564,8 +564,8 @@ void EditApp::updateMenus() {
         case Cmd::Paste: it.enabled = ed && plat::clipboardHasText(); break;
         case Cmd::Delete: it.enabled = ed && ed->hasSelection(); break;
         case Cmd::Find:
-        case Cmd::Replace:
-        case Cmd::SearchAgain: it.enabled = false; break;
+        case Cmd::Replace: it.enabled = ed != nullptr; break;
+        case Cmd::SearchAgain: it.enabled = ed && lastSearch_ != LastSearch::None; break;
         default: it.enabled = true; break;
       }
     }

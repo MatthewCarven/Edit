@@ -245,3 +245,11 @@ EncodedText encodeText(std::u32string_view text, Encoding enc, Eol eol) {
   }
   return r;
 }
+
+bool isWordChar(char32_t c) {
+  if ((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z') || c == U'_') return true;
+  if (c < 0xC0 || c == 0xD7 || c == 0xF7) return false;
+  if (c >= 0x2000 && c <= 0x2BFF) return false;  // punctuation, symbols, arrows, box drawing
+  if (c >= 0x3000 && c <= 0x303F) return false;  // CJK punctuation
+  return true;
+}

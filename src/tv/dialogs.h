@@ -11,7 +11,7 @@
 
 namespace tv {
 
-enum DialogResult { kCancel = 0, kOk = 1, kYes = 2, kNo = 3 };
+enum DialogResult { kCancel = 0, kOk = 1, kYes = 2, kNo = 3, kAll = 4 };
 
 // A one-line text field.
 class InputLine {
@@ -44,6 +44,8 @@ class MessageDialog : public ModalView {
                 int cancelResult, int focus = 0);
   void layout(int screenW, int screenH) override;
   std::u32string statusHint() const override { return U" ~Tab~ Next button  ~Enter~ Choose  ~Esc~ Cancel"; }
+
+  int avoidRow = -1;  // a screen row to keep clear (the text a Replace prompt is asking about)
   void draw(ScreenBuffer& sb) override;
   bool handleEvent(const Event& e) override;
 

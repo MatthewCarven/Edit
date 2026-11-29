@@ -4,6 +4,8 @@
 
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "editor/commands.h"
 #include "editor/document.h"
@@ -30,12 +32,21 @@ class EditorView : public tv::View {
   void scrollToCursor();
 
   Pos cursorPos() const { return cur_; }
+  Pos anchorPos() const { return anchor_; }
   bool overwrite() const { return overwrite_; }
   bool hasSelection() const { return cur_ != anchor_; }
   bool canCopy() const {
     Pos a, b;
     return activeRange(a, b);
   }
+
+  // --- for Find and Replace ---
+  bool selectionRange(Pos& a, Pos& b) const { return activeRange(a, b); }  // selection, else the block
+  std::u32string singleLineSelection() const;  // the selected text if it's on one line
+  void select(Pos a, Pos b);                    // anchor at a, cursor at b, centred if off screen
+  Pos replaceRange(Pos a, Pos b, std::u32string_view text);  // one undo step; returns the new text's end
+  // Several replacements as one undo step. Ranges must not overlap.
+  void replaceRanges(const std::vector<std::pair<Pos, Pos>>& ranges, const std::vector<std::u32string>& texts);
 
   // Status-line messages (text, isError).
   std::function<void(const std::u32string&, bool)> onMessage;

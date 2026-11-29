@@ -12,14 +12,6 @@ namespace {
 
 bool isSpace(char32_t c) { return c == U' ' || c == U'\t'; }
 
-bool isWordChar(char32_t c) {
-  if ((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z') || c == U'_') return true;
-  if (c < 0xC0 || c == 0xD7 || c == 0xF7) return false;
-  if (c >= 0x2000 && c <= 0x2BFF) return false;  // punctuation, symbols, arrows, box drawing
-  if (c >= 0x3000 && c <= 0x303F) return false;  // CJK punctuation
-  return true;
-}
-
 int charClass(char32_t c) { return isSpace(c) ? 0 : isWordChar(c) ? 1 : 2; }
 
 // Keep a position pointing at the same text after an insert or erase.
@@ -731,6 +723,60 @@ bool EditorView::exec(Cmd c, bool extend) {
     default:
       return false;
   }
+}
+
+// --- Find and Replace ---
+
+std::u32string EditorView::singleLineSelection() const {
+  if (!hasSelection()) return {};
+  const Pos a = std::min(cur_, anchor_), b = std::max(cur_, anchor_);
+  if (a.line != b.line) return {};
+  return doc_->buf.text(a, b);
+}
+
+void EditorView::select(Pos a, Pos b) {
+  anchor_ = doc_->buf.clamp(a);
+  cur_ = doc_->buf.clamp(b);
+  prefVx_ = -1;
+  lastEditKind_ = EditKind::Other;
+  const tv::Rect t = textRect();
+  if (cur_.line < top_ || cur_.line >= top_ + t.h) top_ = std::clamp(cur_.line - t.h / 2, 0, maxTop());
+  scrollToCursor();
+}
+
+Pos EditorView::replaceRange(Pos a, Pos b, std::u32string_view text) {
+  beginEdit(EditKind::Other, false);
+  del(a, b);
+  const Pos e = ins(a, text);
+  cur_ = anchor_ = e;
+  endEdit(EditKind::Other);
+  return e;
+}
+
+void EditorView::replaceRanges(const std::vector<std::pair<Pos, Pos>>& ranges,
+                               const std::vector<std::u32string>& texts) {
+  if (ranges.empty()) return;
+  std::vector<std::size_t> order(ranges.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  // Back to front, so the positions still to do stay valid.
+  std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y) { return ranges[y].first < ranges[x].first; });
+  beginEdit(EditKind::Other, false);
+  Pos last = order.empty() ? Pos{} : ranges[order.front()].first;
+  bool first = true;
+  for (const std::size_t i : order) {
+    const Pos a = ranges[i].first, b = ranges[i].second;
+    del(a, b);
+    adjustForErase(last, a, b);
+    const Pos e = ins(a, texts[i]);
+    if (first) {
+      last = e;  // the cursor ends after the last replacement in the file
+      first = false;
+    } else {
+      adjustForInsert(last, a, e);
+    }
+  }
+  cur_ = anchor_ = doc_->buf.clamp(last);
+  endEdit(EditKind::Other);
 }
 
 // --- mouse ---

@@ -221,6 +221,10 @@ void MessageDialog::layout(int screenW, int screenH) {
   const int w = std::min(screenW - 2, std::max({longest + 6, buttonsW + 4, 34}));
   const int h = std::min(screenH - 1, static_cast<int>(lines_.size()) + 6);
   bounds = {(screenW - w) / 2, std::max(0, (screenH - h) / 2 - 1), w, h};
+  if (avoidRow >= 0 && avoidRow >= bounds.y - 1 && avoidRow <= bounds.bottom()) {
+    const int below = avoidRow + 2;
+    bounds.y = below + h <= screenH - 1 ? below : std::max(1, avoidRow - h - 1);
+  }
 
   buttonRects_.clear();
   int x = bounds.x + (bounds.w - (buttonsW - 2)) / 2;

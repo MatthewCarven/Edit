@@ -77,6 +77,11 @@ Keymap::Keymap() {
   bind(main_, '0', A, Cmd::WindowList);
   bind(main_, kF10, N, Cmd::Menu);
 
+  // Search: modern keys, and Borland's Ctrl+Q F / Ctrl+Q A / Ctrl+L.
+  bind(main_, 'F', C, Cmd::Find);
+  bind(main_, 'H', C, Cmd::Replace);
+  bind(main_, 'L', C, Cmd::SearchAgain);
+
   // Ctrl+K: blocks.
   bind(ctrlK_, 'B', N, Cmd::BlockBegin);
   bind(ctrlK_, 'K', N, Cmd::BlockEnd);
@@ -100,6 +105,8 @@ Keymap::Keymap() {
   bind(ctrlQ_, 'B', N, Cmd::GotoBlockBegin);
   bind(ctrlQ_, 'K', N, Cmd::GotoBlockEnd);
   bind(ctrlQ_, 'Y', N, Cmd::DelToEol);
+  bind(ctrlQ_, 'F', N, Cmd::Find);
+  bind(ctrlQ_, 'A', N, Cmd::Replace);
 }
 
 bool Keymap::isPrefix(const KeyEvent& k, Prefix& p) const {

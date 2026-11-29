@@ -11,6 +11,7 @@
 
 #include "app/desktop.h"
 #include "app/keymap.h"
+#include "editor/search.h"
 #include "platform/console.h"
 #include "tv/dialogs.h"
 #include "tv/menu.h"
@@ -76,6 +77,15 @@ class EditApp {
   void cmdExit();
   std::filesystem::path browseDir() const;
 
+  // Find and Replace (search_cmds.cpp).
+  void cmdFind();
+  void cmdReplace();
+  void cmdSearchAgain();
+  int searchDialog(bool replace);
+  bool findNext(bool first);
+  void replaceRun(bool all, bool first);
+  void searchScope(const TextBuffer& b, Pos& lo, Pos& hi) const;
+
   // The rest.
   void cmdGotoLine();
   void cmdHelp();
@@ -100,6 +110,16 @@ class EditApp {
   bool msgError_ = false;
   std::chrono::steady_clock::time_point msgTime_{};
   std::vector<Hint> hints_;
+
+  // The last search, for Search again and to fill in the dialogs.
+  enum class LastSearch { None, Find, Replace };
+  Searcher searcher_;
+  std::u32string findText_, replaceText_;
+  SearchOptions searchOpt_;
+  bool backward_ = false, selectedScope_ = false, entireOrigin_ = false, promptReplace_ = true;
+  Pos scopeLo_{}, scopeHi_{};
+  LastSearch lastSearch_ = LastSearch::None;
+
   bool quit_ = false;
   int w_ = 80, h_ = 25;
 };

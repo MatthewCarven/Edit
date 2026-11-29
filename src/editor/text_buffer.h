@@ -60,3 +60,7 @@ struct EncodedText {
   bool fellBack = false;               // asked for Ansi, but the text needed UTF-8
 };
 EncodedText encodeText(std::u32string_view text, Encoding enc, Eol eol);
+
+// Letters, digits and '_' (and letters beyond Latin-1): what Ctrl+Left/Right,
+// double-click and "whole words only" treat as part of a word.
+bool isWordChar(char32_t c);
