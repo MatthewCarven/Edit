@@ -1,7 +1,9 @@
 #include "editor/document.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <fstream>
+#include <iterator>
 #include <system_error>
 
 #include "util/utf.h"
@@ -90,6 +92,7 @@ bool Document::save(const fs::path& p, std::u32string& error, bool& fellBack) {
 }
 
 std::u32string Document::displayName() const {
+  if (!specialName.empty()) return specialName;
   if (!path.empty()) return path.filename().u32string();
   const int n = untitledNumber % 100;
   return U"NONAME" + std::u32string(1, static_cast<char32_t>(U'0' + n / 10)) +
@@ -113,13 +116,32 @@ void Document::ensureStep() {
   undo_.push_back(Step{nextId_++, stepKind_, {}, stepBefore_, stepBefore_});
 }
 
-Pos Document::insert(Pos at, std::u32string_view text) {
+void Document::attach(DocObserver* o) {
+  if (std::find(observers_.begin(), observers_.end(), o) == observers_.end()) observers_.push_back(o);
+}
+
+void Document::detach(DocObserver* o) { std::erase(observers_, o); }
+
+void Document::notifyInsert(Pos at, Pos end, DocObserver* source) {
+  for (DocObserver* o : observers_) {
+    if (o != source) o->textInserted(at, end);
+  }
+}
+
+void Document::notifyErase(Pos a, Pos b, DocObserver* source) {
+  for (DocObserver* o : observers_) {
+    if (o != source) o->textErased(a, b);
+  }
+}
+
+Pos Document::insert(Pos at, std::u32string_view text, DocObserver* source) {
   at = buf.clamp(at);
   if (text.empty()) return at;
   if (inStep_) ensureStep();
   const Pos end = buf.insert(at, text);
   synTouch(at.line);
   ++changes_;
+  notifyInsert(at, end, source);
   if (inStep_) {
     auto& ops = undo_.back().ops;
     if (!ops.empty() && ops.back().insert && TextBuffer::endOf(ops.back().at, ops.back().text) == at) {
@@ -131,7 +153,7 @@ Pos Document::insert(Pos at, std::u32string_view text) {
   return end;
 }
 
-std::u32string Document::erase(Pos a, Pos b) {
+std::u32string Document::erase(Pos a, Pos b, DocObserver* source) {
   a = buf.clamp(a);
   b = buf.clamp(b);
   if (b < a) std::swap(a, b);
@@ -141,6 +163,7 @@ std::u32string Document::erase(Pos a, Pos b) {
   buf.erase(a, b);
   synTouch(a.line);
   ++changes_;
+  notifyErase(a, b, source);
   if (inStep_) {
     auto& ops = undo_.back().ops;
     if (!ops.empty() && !ops.back().insert && ops.back().at == b) {
@@ -173,9 +196,11 @@ bool Document::undo(SelState& sel) {
   for (auto it = s.ops.rbegin(); it != s.ops.rend(); ++it) {
     synTouch(it->at.line);
     if (it->insert) {
-      buf.erase(it->at, TextBuffer::endOf(it->at, it->text));
+      const Pos e = TextBuffer::endOf(it->at, it->text);
+      buf.erase(it->at, e);
+      notifyErase(it->at, e, nullptr);
     } else {
-      buf.insert(it->at, it->text);
+      notifyInsert(it->at, buf.insert(it->at, it->text), nullptr);
     }
   }
   sel = s.before;
@@ -192,15 +217,50 @@ bool Document::redo(SelState& sel) {
   for (const Op& op : s.ops) {
     synTouch(op.at.line);
     if (op.insert) {
-      buf.insert(op.at, op.text);
+      notifyInsert(op.at, buf.insert(op.at, op.text), nullptr);
     } else {
-      buf.erase(op.at, TextBuffer::endOf(op.at, op.text));
+      const Pos e = TextBuffer::endOf(op.at, op.text);
+      buf.erase(op.at, e);
+      notifyErase(op.at, e, nullptr);
     }
   }
   sel = s.after;
   undo_.push_back(std::move(s));
   mergeBroken_ = true;
   ++changes_;
+  return true;
+}
+
+fs::path Document::recoveryPathFor(const fs::path& file) {
+  fs::path p = file;
+  p += L".edit-recover";
+  return p;
+}
+
+bool Document::writeRecovery(const fs::path& p, std::u32string& error) const {
+  const EncodedText e = encodeText(buf.allText(), encoding, eol);
+  std::ofstream f(p, std::ios::binary | std::ios::trunc);
+  if (f) f.write(e.bytes.data(), static_cast<std::streamsize>(e.bytes.size()));
+  f.close();
+  if (!f) {
+    error = U"Can't write " + pathText(p);
+    return false;
+  }
+  return true;
+}
+
+bool Document::readRecovery(const fs::path& p, std::u32string& text, std::u32string& error) {
+  std::ifstream f(p, std::ios::binary);
+  if (!f) {
+    error = U"Can't read " + pathText(p);
+    return false;
+  }
+  const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  if (f.bad()) {
+    error = U"Error while reading " + pathText(p);
+    return false;
+  }
+  text = decodeText(bytes).text;
   return true;
 }
 

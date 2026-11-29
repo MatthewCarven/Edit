@@ -64,20 +64,29 @@ struct Term {
     }
   }
 
+  // A wide character (CJK, emoji) fills two cells: itself, then ch == 0.
   void put(char32_t c) {
     if (wrapPending) {
       cx = 0;
       lineFeed();
       wrapPending = false;
     }
+    const int cw = utf::charWidth(c);
+    if (cw == 2 && cx + 1 >= w) {
+      at(cx, cy) = Cell{U' ', fg, bg};  // no room on this row: it goes to the next
+      cx = 0;
+      lineFeed();
+    }
     Cell& cell = at(cx, cy);
     cell.ch = c;
     cell.fg = fg;
     cell.bg = bg;
-    if (cx + 1 >= w) {
+    if (cw == 2) at(cx + 1, cy) = Cell{0, fg, bg};
+    if (cx + cw >= w) {
+      cx = w - 1;
       wrapPending = true;
     } else {
-      ++cx;
+      cx += cw;
     }
   }
 
@@ -285,7 +294,9 @@ struct Term {
 
   std::u32string row(int y) const {
     std::u32string s;
-    for (int x = 0; x < w; ++x) s.push_back(at(x, y).ch);
+    for (int x = 0; x < w; ++x) {
+      if (at(x, y).ch != 0) s.push_back(at(x, y).ch);  // a wide char's right half adds nothing
+    }
     while (!s.empty() && s.back() == U' ') s.pop_back();
     return s;
   }
@@ -321,6 +332,7 @@ struct Term {
           pb = c.bg;
         }
         const char32_t ch = c.ch;
+        if (ch == 0) continue;  // the right half of a wide character
         if (ch == U'<') out += "&lt;";
         else if (ch == U'>') out += "&gt;";
         else if (ch == U'&') out += "&amp;";
@@ -414,10 +426,21 @@ struct Pty {
     return true;
   }
 
+  // What a terminal does when its tab is closed: the program gets a
+  // CTRL_CLOSE_EVENT. ClosePseudoConsole can wait for the program, so it runs
+  // on a thread of its own.
+  std::thread closer;
+  void closeConsole() {
+    HPCON h = hpc;
+    hpc = nullptr;
+    if (h) closer = std::thread([h] { ClosePseudoConsole(h); });
+  }
+
   void close() {
     if (pi.hProcess && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 99);
     if (hpc) ClosePseudoConsole(hpc);
     hpc = nullptr;
+    if (closer.joinable()) closer.join();
     if (inW) CloseHandle(inW);
     inW = nullptr;
     if (reader.joinable()) reader.join();
@@ -510,11 +533,16 @@ struct Runner {
 
   // Each run starts from no edit.ini (the tests point EDIT_INI at work\edit.ini,
   // never at the real one) unless keepConfig carries the last run's settings on.
-  bool launch(Pty& p, const std::wstring& args, bool keepConfig = false) {
+  // privateClipboard: EDIT_CLIPBOARD=private, so Edit never touches the
+  // Windows clipboard and the test runs whatever the clipboard holds.
+  bool launch(Pty& p, const std::wstring& args, bool keepConfig = false, bool privateClipboard = false) {
     std::error_code ec;
     if (!keepConfig) fs::remove(work / L"edit.ini", ec);
     const std::wstring cl = L"\"" + exe.wstring() + L"\" " + args;
-    if (!p.start(cl, work)) {
+    SetEnvironmentVariableW(L"EDIT_CLIPBOARD", privateClipboard ? L"private" : nullptr);
+    const bool started = p.start(cl, work);
+    SetEnvironmentVariableW(L"EDIT_CLIPBOARD", nullptr);
+    if (!started) {
       std::printf("  FAIL: couldn't start %ls\n", cl.c_str());
       ++failures;
       return false;
@@ -1121,6 +1149,294 @@ int wmain(int argc, wchar_t** argv) {
         r.check(p.term.contains("ab X"), "choosing one opens it");
         r.exitCleanly(p);
       }
+    }
+  }
+
+  // --- M3 part 2 ---
+
+  auto mouse = [](int code, int x, int y, bool down) {
+    return "\x1b[<" + std::to_string(code) + ";" + std::to_string(x + 1) + ";" + std::to_string(y + 1) +
+           (down ? "M" : "m");
+  };
+
+  // 16. Wide characters: CJK and emoji take two cells, and the row stays straight.
+  std::printf("wide characters\n");
+  {
+    const fs::path f = r.work / L"wide.txt";
+    r.writeFile(f, "a\xE4\xB8\xAD" "b\xF0\x9F\x98\x80" "c\r\nxyz\r\n");  // a中b😀c
+    Pty p(100, 30);
+    if (r.launch(p, L"wide.txt")) {
+      r.snap(p, "16-wide");
+      // Text starts at column 1, row 2.
+      r.check(p.term.at(2, 2).ch == U'中' && p.term.at(3, 2).ch == 0 && p.term.at(4, 2).ch == U'b',
+              "中 takes two cells and b comes after them");
+      r.check(p.term.at(5, 2).ch == 0x1F600 && p.term.at(7, 2).ch == U'c', "the emoji takes two cells too");
+      r.check(p.term.at(99, 2).ch == U'▲', "the scroll bar on the right edge stays in its column on that row");
+      r.keys(p, key(VK_END), 150);
+      r.check(p.term.contains("1:8"), "End puts the cursor at screen column 8 (7 cells of text)");
+      r.type(p, "!");
+      r.keys(p, key(VK_HOME) + key(VK_RIGHT) + key(VK_RIGHT), 150);
+      r.check(p.term.contains("1:4"), "Right steps over the wide character whole");
+      r.type(p, "X");
+      r.keys(p, key(VK_DOWN), 150);
+      r.check(p.term.contains("2:4"), "Down keeps the screen column");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "a\xE4\xB8\xADXb\xF0\x9F\x98\x80" "c!\r\nxyz\r\n", "typing around wide characters saved right");
+      r.exitCleanly(p);
+    }
+  }
+
+  // 17. Column blocks: Alt+Shift+arrows, copy and paste keeping the shape,
+  // Alt+drag and Del, Ctrl+K N with Shift+arrows, cut, a terminal paste of a
+  // column, and the clipboard window.
+  std::printf("column blocks, clipboard window\n");
+  {
+    const fs::path f = r.work / L"col.txt";
+    r.writeFile(f, "abcdef\r\n123456\r\nxy\r\n");
+    Pty p(100, 30);
+    if (r.launch(p, L"col.txt", false, /*privateClipboard*/ true)) {
+      r.keys(p, key(VK_RIGHT), 100);
+      r.keys(p, key(VK_DOWN, kAlt | kShift) + key(VK_DOWN, kAlt | kShift), 100);
+      r.keys(p, key(VK_RIGHT, kAlt | kShift) + key(VK_RIGHT, kAlt | kShift) + key(VK_RIGHT, kAlt | kShift), 200);
+      r.snap(p, "17-column-selection");
+      // Lines 0-2, cells 1-3: screen x 2-4, rows 2-4.
+      const std::uint32_t sel = 0x00AAAA;
+      r.check(p.term.at(2, 2).bg == sel && p.term.at(4, 3).bg == sel && p.term.at(1, 2).bg != sel &&
+                  p.term.at(5, 2).bg != sel,
+              "Alt+Shift+arrows select a rectangle");
+      r.check(p.term.at(3, 4).bg == sel && p.term.at(4, 4).bg == sel, "it reaches past the end of a short line");
+      r.keys(p, ctrl('C'), 100);
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_END), 100);
+      r.keys(p, ctrl('V'), 200);
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "abcdefbcd\r\n123456234\r\nxy    y\r\n", "a column pastes back as a column");
+      r.keys(p, ctrl('Z') + ctrl('S'), 300);
+      r.check(r.readFile(f) == "abcdef\r\n123456\r\nxy\r\n", "one Undo takes the whole column paste back");
+
+      r.keys(p, mouse(8, 1, 2, true) + mouse(40, 2, 3, true) + mouse(40, 3, 3, true) + mouse(8, 3, 3, false), 200);
+      r.keys(p, key(VK_DELETE), 150);
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "cdef\r\n3456\r\nxy\r\n", "Alt+drag selects a column; Del deletes it");
+
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_RIGHT, kShift) + key(VK_RIGHT, kShift), 100);
+      r.keys(p, ctrl('K') + press('N', 'n'), 150);
+      r.check(p.term.contains("Column block"), "Ctrl+K N makes the selection a column block");
+      r.keys(p, key(VK_DOWN, kShift), 100);
+      r.keys(p, ctrl('X'), 150);
+      r.keys(p, press(VK_END, 0, kCtrl), 100);
+      r.keys(p, ctrl('V'), 200);
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "ef\r\n56\r\nxy\r\ncd\r\n34", "Shift+Down grew the column; cut and pasted at the end");
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_END), 100);
+      p.send("cd\r34");  // the terminal's own paste of the same text, in one burst
+      p.settle(300);
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "efcd\r\n5634\r\nxy\r\ncd\r\n34", "a terminal paste of the column's text pastes a column");
+
+      r.keys(p, alt('E'), 200);
+      r.check(p.term.contains("Show clipboard"), "the Edit menu has Show clipboard");
+      r.keys(p, press('S', 's'), 300);
+      r.snap(p, "17-clipboard-window");
+      // A second window steps in one cell: its text starts at row 3.
+      r.check(p.term.contains("Clipboard") && p.term.row(3).find(U"cd") != std::u32string::npos &&
+                  p.term.row(4).find(U"34") != std::u32string::npos,
+              "Show clipboard opens a window with the clipboard's text");
+      r.type(p, "z");
+      p.settle();
+      r.check(p.term.contains("read-only"), "the clipboard window is read-only");
+      r.keys(p, key(VK_F6), 150);
+      r.keys(p, press(VK_HOME, 0, kCtrl) + key(VK_END, kShift) + ctrl('C'), 300);
+      r.keys(p, key(VK_F6), 300);
+      r.check(p.term.row(3).find(U"efcd") != std::u32string::npos && p.term.row(4).find(U"34") == std::u32string::npos,
+              "copying elsewhere updates the clipboard window");
+      r.keys(p, ctrl('W'), 200);
+      r.check(!p.term.contains("Clipboard"), "it closes like any window, without asking");
+      r.exitCleanly(p);
+    }
+  }
+
+  // 18. Two views of one file: both follow edits; closing one doesn't ask.
+  std::printf("new view of the same file\n");
+  {
+    const fs::path f = r.work / L"view.txt";
+    r.writeFile(f, "one\r\ntwo\r\nthree\r\n");
+    Pty p(100, 30);
+    if (r.launch(p, L"view.txt")) {
+      r.keys(p, key(VK_DOWN) + key(VK_DOWN), 100);  // view 1 at the start of "three"
+      r.keys(p, ctrl('K') + press('1', '1'), 100);  // and a bookmark there
+      r.keys(p, alt('W'), 200);
+      r.check(p.term.contains("New view"), "the Window menu has New view");
+      r.keys(p, press('V', 'v'), 300);
+      r.check(p.term.contains("view.txt:2") && p.term.contains("view.txt:1"), "the titles say :1 and :2");
+      r.keys(p, alt('W') + press('T', 't'), 300);
+      r.keys(p, press(VK_HOME, 0, kCtrl), 100);
+      r.type(p, "new");
+      r.keys(p, key(VK_RETURN), 200);
+      r.snap(p, "18-two-views");
+      int rowsWithNew = 0;
+      for (int y = 0; y < 30; ++y) rowsWithNew += p.term.row(y).find(U"new") != std::u32string::npos;
+      r.check(rowsWithNew >= 1 && p.term.contains("2:1"), "typing in view 2");
+      // Tiled side by side, row 2 is the first text row of both windows.
+      const std::u32string r2 = p.term.row(2);
+      const std::size_t first = r2.find(U"new");
+      r.check(first != std::u32string::npos && r2.find(U"new", first + 3) != std::u32string::npos,
+              "the other view shows the change at once");
+      r.keys(p, key(VK_F6), 150);  // back to view 1: its cursor moved down with "three"
+      r.type(p, "Z");
+      r.keys(p, ctrl('Q') + press('1', '1'), 100);
+      r.type(p, "Y");
+      r.keys(p, ctrl('S'), 300);
+      r.check(r.readFile(f) == "new\r\none\r\ntwo\r\nZYthree\r\n", "view 1's cursor and bookmark followed view 2's edit");
+      r.keys(p, key(VK_F6), 100);
+      r.type(p, "!");
+      r.keys(p, ctrl('W'), 250);
+      r.check(!p.term.contains("has been modified") && !p.term.contains("view.txt:"),
+              "closing one of two views doesn't ask to save; the other drops its :1");
+      r.keys(p, alt('W') + press('V', 'v'), 300);
+      r.keys(p, alt('X'), 250);
+      r.check(p.term.contains("has been modified"), "exit asks about the file");
+      p.send(press('N', 'n'));
+      DWORD code = 1234;
+      r.check(p.waitExit(3000, code) && code == 0, "...once, not once per view");
+    }
+  }
+
+  // 19. Holding a selection drag below the window keeps scrolling.
+  std::printf("drag auto-scroll\n");
+  {
+    const fs::path f = r.work / L"long.txt";
+    std::string text;
+    for (int i = 1; i <= 200; ++i) text += "line " + std::to_string(i) + "\r\n";
+    r.writeFile(f, text);
+    Pty p(100, 30);
+    if (r.launch(p, L"long.txt")) {
+      // Text rows are 2-27; row 28 is the bottom frame, just outside the text.
+      r.keys(p, mouse(0, 1, 2, true) + mouse(32, 5, 20, true) + mouse(32, 10, 28, true), 100);
+      p.settle(1200);  // held still: nothing more arrives from the mouse
+      r.keys(p, mouse(0, 10, 28, false), 150);
+      r.type(p, "X");
+      r.keys(p, ctrl('S'), 300);
+      const std::string saved = r.readFile(f);
+      int next = 0;
+      if (saved.rfind("X\r\nline ", 0) == 0) next = std::atoi(saved.c_str() + 8);
+      std::printf("  (the selection reached line %d)\n", next - 1);
+      r.check(next > 40 && next < 200, "the view kept scrolling while the mouse was held below it");
+      r.exitCleanly(p);
+    }
+  }
+
+  // 20. The last session comes back; Options can turn that off.
+  std::printf("restore last session\n");
+  {
+    std::string many;
+    for (int i = 1; i <= 80; ++i) many += "s1 line " + std::to_string(i) + "\r\n";
+    r.writeFile(r.work / L"s1.txt", many);
+    r.writeFile(r.work / L"s2.txt", "second\r\n");
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"s1.txt s2.txt")) {
+        r.keys(p, key(VK_F5), 150);  // zoom s2
+        r.keys(p, key(VK_F6), 150);  // to s1
+        r.keys(p, key(VK_NEXT) + key(VK_NEXT) + key(VK_DOWN), 150);
+        r.check(p.term.contains("52:1"), "s1's cursor is on line 52");
+        r.exitCleanly(p);
+        const std::string ini = r.readFile(r.work / L"edit.ini");
+        r.check(ini.find("[session]") != std::string::npos && ini.find("s1.txt") != std::string::npos &&
+                    ini.find("s2.txt") != std::string::npos,
+                "exit writes both windows into edit.ini");
+      }
+    }
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"", /*keepConfig*/ true)) {
+        r.snap(p, "20-restored");
+        r.check(p.term.contains("Reopened 2 windows"), "Edit started with no files reopens them");
+        r.check(p.term.contains("s1 line 52") && p.term.contains("52:1"), "s1 is in front, cursor where it was");
+        r.keys(p, key(VK_F6), 150);
+        r.check(p.term.contains("[↕]") && p.term.contains("second"), "s2 is still zoomed");
+        r.keys(p, alt('O') + press('E', 'e'), 250);
+        r.check(p.term.contains("Reopen files from last time"), "Options > Editor has the setting");
+        r.keys(p, alt('R'), 100);
+        r.keys(p, key(VK_RETURN), 250);
+        r.exitCleanly(p);
+        const std::string ini = r.readFile(r.work / L"edit.ini");
+        r.check(ini.find("restore = no") != std::string::npos && ini.find("window =") == std::string::npos,
+                "turned off, nothing is kept");
+      }
+    }
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"", /*keepConfig*/ true)) {
+        r.check(p.term.contains("NONAME00.TXT") && !p.term.contains("s1.txt"), "and nothing is reopened");
+        r.exitCleanly(p);
+      }
+    }
+  }
+
+  // 21. Closing the console with unsaved changes: recovery files, offered back.
+  std::printf("recovery after the console is closed\n");
+  {
+    const fs::path f = r.work / L"rec.txt";
+    const fs::path rec = r.work / L"rec.txt.edit-recover";
+    const fs::path recNew = r.work / L"NONAME00.TXT.edit-recover";
+    r.writeFile(f, "saved\r\n");
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"rec.txt")) {
+        r.type(p, "X");
+        r.keys(p, ctrl('N'), 150);
+        r.type(p, "new");
+        p.settle(200);
+        p.closeConsole();
+        DWORD code = 1234;
+        r.check(p.waitExit(6000, code), "closing the console ends Edit");
+        r.check(r.readFile(rec) == "Xsaved\r\n", "the unsaved text went to rec.txt.edit-recover");
+        r.check(r.readFile(recNew) == "new", "an unsaved new file went beside edit.ini");
+        r.check(r.readFile(f) == "saved\r\n", "the file itself wasn't touched");
+        r.check(r.readFile(r.work / L"edit.ini").find("rec.txt") != std::string::npos, "the session was kept too");
+      }
+    }
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"", /*keepConfig*/ true)) {
+        r.snap(p, "21-recover-prompt");
+        r.check(p.term.contains("rec.txt had changes") && p.term.contains("Discard"), "reopening offers the recovery");
+        r.keys(p, press('R', 'r'), 400);
+        r.check(!fs::exists(rec, ec) && !fs::exists(recNew, ec), "both recovery files are used up");
+        r.check(p.term.contains("NONAME00.TXT") && p.term.contains("new"), "the new file is back, in a NONAME window");
+        r.keys(p, ctrl('S'), 300);
+        r.type(p, "recovered-new.txt");
+        r.keys(p, key(VK_RETURN), 300);
+        r.check(r.readFile(r.work / L"recovered-new.txt") == "new", "and it can be saved");
+        r.keys(p, key(VK_F6), 150);
+        r.check(p.term.contains("Xsaved"), "rec.txt shows the recovered text");
+        r.keys(p, ctrl('S'), 300);
+        r.check(r.readFile(f) == "Xsaved\r\n", "saving keeps it");
+        r.keys(p, ctrl('Z') + ctrl('S'), 300);
+        r.check(r.readFile(f) == "saved\r\n", "Ctrl+Z goes back to the file as it was saved");
+        r.exitCleanly(p);
+      }
+    }
+    r.writeFile(rec, "junk\r\n");
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"rec.txt")) {
+        r.keys(p, press('D', 'd'), 300);
+        r.check(!fs::exists(rec, ec) && p.term.contains("saved") && !p.term.contains("junk"),
+                "Discard opens the file as saved and deletes the recovery file");
+        r.exitCleanly(p);
+      }
+    }
+    r.writeFile(rec, "junk\r\n");
+    {
+      Pty p(100, 30);
+      if (r.launch(p, L"rec.txt")) {
+        r.keys(p, key(VK_ESCAPE), 300);
+        r.check(fs::exists(rec, ec) && p.term.contains("NONAME00.TXT") && !p.term.contains("rec.txt"),
+                "Cancel leaves the file closed and the recovery file for next time");
+        r.exitCleanly(p);
+      }
+      fs::remove(rec, ec);
     }
   }
 

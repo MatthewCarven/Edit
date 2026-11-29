@@ -4,6 +4,7 @@
 // the file and window commands and their dialogs.
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -36,7 +37,8 @@ class EditApp {
   void present(tv::ModalView* modal);
   void showMessage(std::u32string m, bool error = false);
 
-  // Input.
+  // Input. waitEvent is poll() plus the console closing, which never returns.
+  bool waitEvent(tv::Event& e, int timeoutMs);
   void handleEvent(const tv::Event& e);
   void handleKey(const tv::KeyEvent& k);
   void command(Cmd c, bool extend);
@@ -55,15 +57,22 @@ class EditApp {
 
   // Windows.
   EditorView* editor() const;
-  EditWindow* newWindow(std::unique_ptr<Document> doc);
-  bool confirmClose(EditWindow* w);  // offers to save; false if cancelled
+  EditWindow* newWindow(std::shared_ptr<Document> doc);
+  // Offers to save; false if cancelled. A file another window still shows
+  // isn't asked about unless `evenIfShared` (on exit).
+  bool confirmClose(EditWindow* w, bool evenIfShared = false);
   bool closeWindow(EditWindow* w);
+  void cmdNewView();
+  void cmdShowClipboard();
+  EditWindow* clipboardWindow() const;
+  void refreshClipboardWindow(bool force);  // if the clipboard changed
   bool closeAll();
   void sizeMove();
   void windowList();
 
-  // Files.
-  bool openFile(const std::filesystem::path& p);
+  // Files. openFile returns the file's window, or nullptr; `remember` adds
+  // it to the recent files.
+  EditWindow* openFile(const std::filesystem::path& p, bool remember = true);
   bool saveTo(EditWindow* w, const std::filesystem::path& p);
   void cmdNew();
   void cmdOpen();
@@ -93,6 +102,14 @@ class EditApp {
   void loadConfig(bool themeFromArgs);
   void saveConfig();
   void noteRecent(const std::filesystem::path& p);
+
+  // The last session and recovery files (the console closed with unsaved work).
+  void saveSession();
+  void restoreSession();
+  [[noreturn]] void onConsoleClose();
+  std::filesystem::path recoveryFileFor(const Document& d) const;
+  int askRecovery(const std::filesystem::path& file, const std::filesystem::path& rec);
+  void recoverUntitled();
   std::vector<tv::MenuItem> fileMenuItems() const;
   void updateTitle();
   int nextUntitledNumber() const;
@@ -121,6 +138,8 @@ class EditApp {
   bool backward_ = false, selectedScope_ = false, entireOrigin_ = false, promptReplace_ = true;
   Pos scopeLo_{}, scopeHi_{};
   LastSearch lastSearch_ = LastSearch::None;
+
+  std::uint32_t clipSeq_ = 0;  // the clipboard the clipboard window shows
 
   bool quit_ = false;
   int w_ = 80, h_ = 25;

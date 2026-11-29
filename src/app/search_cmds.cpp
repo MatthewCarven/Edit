@@ -121,6 +121,10 @@ void EditApp::cmdFind() {
 }
 
 void EditApp::cmdReplace() {
+  if (EditorView* ed = editor(); ed && ed->readOnly) {
+    showMessage(U"This window is read-only", true);
+    return;
+  }
   const int r = searchDialog(true);
   if (r == tv::kCancel) return;
   lastSearch_ = LastSearch::Replace;
@@ -165,6 +169,10 @@ bool EditApp::findNext(bool first) {
 void EditApp::replaceRun(bool all, bool first) {
   EditorView* ed = editor();
   if (!ed || !searcher_.ready()) return;
+  if (ed->readOnly) {
+    showMessage(U"This window is read-only", true);
+    return;
+  }
   const TextBuffer& b = ed->document().buf;
   Pos lo, hi;
   searchScope(b, lo, hi);

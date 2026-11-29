@@ -33,6 +33,14 @@ class Console {
   // Waits up to timeoutMs for an event. Returns false on timeout.
   bool poll(tv::Event& e, int timeoutMs);
 
+  // When the console window is closed, poll() returns an EventType::Close.
+  // Windows gives a closing console's programs about five seconds: the app
+  // saves what it must, then calls this, which restores the console and
+  // ends the process. (The close arrives on a thread of its own, which only
+  // signals the main thread and waits for it, so nothing is touched from two
+  // threads at once.)
+  [[noreturn]] void exitAfterClose();
+
   // Sends the cells that changed since the last call.
   void present(const tv::ScreenBuffer& sb, bool cursorVisible, int cx, int cy, CursorShape shape);
   void invalidate();  // next present() redraws everything
@@ -46,9 +54,12 @@ class Console {
 };
 
 // The system clipboard. Text uses '\n' line breaks on this side.
+// With EDIT_CLIPBOARD=private in the environment, Edit keeps a clipboard of
+// its own instead and never touches the Windows one (the tests use this).
 bool clipboardSet(std::u32string_view text);
 bool clipboardGet(std::u32string& text);
 bool clipboardHasText();
+std::uint32_t clipboardSequence();  // changes whenever the clipboard does
 
 // Directory listing for the file dialog. Hidden and system entries are left
 // out, as `dir` does by default.

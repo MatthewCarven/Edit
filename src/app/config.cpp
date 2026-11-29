@@ -14,6 +14,36 @@ namespace {
 
 std::u32string yesNo(bool b) { return b ? U"yes" : U"no"; }
 
+std::u32string str(int n) { return utf::u32(std::to_string(n)); }
+
+// "a,b,c,rest": reads `count` integers separated by commas; `rest` gets
+// whatever follows the comma after the last one (empty if nothing does).
+bool parseInts(std::u32string_view s, int count, std::vector<int>& out, std::u32string_view& rest) {
+  out.clear();
+  rest = {};
+  for (int i = 0; i < count; ++i) {
+    while (!s.empty() && s.front() == U' ') s.remove_prefix(1);
+    bool neg = false;
+    if (!s.empty() && s.front() == U'-') {
+      neg = true;
+      s.remove_prefix(1);
+    }
+    long long v = 0;
+    std::size_t k = 0;
+    while (k < s.size() && s[k] >= U'0' && s[k] <= U'9' && v < 1000000) v = v * 10 + (s[k++] - U'0');
+    if (k == 0) return false;
+    s.remove_prefix(k);
+    while (!s.empty() && s.front() == U' ') s.remove_prefix(1);
+    out.push_back(static_cast<int>(neg ? -v : v));
+    if (s.empty()) return i + 1 == count;
+    if (s.front() != U',') return false;
+    s.remove_prefix(1);
+  }
+  while (!s.empty() && s.front() == U' ') s.remove_prefix(1);
+  rest = s;
+  return true;
+}
+
 std::u32string lowerPath(const fs::path& p) {
   std::u32string s = p.lexically_normal().u32string();
   for (char32_t& c : s) {
@@ -71,6 +101,41 @@ bool Config::load(const fs::path& p, std::u32string& error, std::vector<std::u32
   for (const util::IniEntry& e : ini.section(U"recent")) {
     if (!e.value.empty() && static_cast<int>(recent.size()) < kMaxRecent) recent.emplace_back(e.value);
   }
+
+  session.clear();
+  sessionW = sessionH = 0;
+  bool badWindow = false;
+  for (const util::IniEntry& e : ini.section(U"session")) {
+    std::vector<int> n;
+    std::u32string_view rest;
+    if (util::sameName(e.key, U"restore")) {
+      if (!util::parseBool(e.value, restoreSession)) warnings.push_back(U"restore should be yes or no");
+    } else if (util::sameName(e.key, U"screen")) {
+      if (parseInts(e.value, 2, n, rest) && rest.empty() && n[0] > 0 && n[1] > 0) {
+        sessionW = n[0];
+        sessionH = n[1];
+      }
+    } else if (util::sameName(e.key, U"window")) {
+      // x,y,w,h,zoomed,line,col,top,file
+      if (parseInts(e.value, 8, n, rest) && !rest.empty() && n[2] > 0 && n[3] > 0 && n[5] >= 0 && n[6] >= 0 &&
+          n[7] >= 0) {
+        SessionWindow w;
+        w.x = n[0];
+        w.y = n[1];
+        w.w = n[2];
+        w.h = n[3];
+        w.zoomed = n[4] != 0;
+        w.line = n[5];
+        w.col = n[6];
+        w.top = n[7];
+        w.file = std::u32string(rest);
+        session.push_back(std::move(w));
+      } else {
+        badWindow = true;
+      }
+    }
+  }
+  if (badWindow) warnings.push_back(U"a [session] window line isn't x,y,w,h,zoomed,line,col,top,file");
   return true;
 }
 
@@ -103,6 +168,16 @@ std::u32string Config::text() const {
   t += U"\n[recent]\n";
   for (std::size_t i = 0; i < recent.size(); ++i) {
     t += utf::u32(std::to_string(i + 1)) + U" = " + recent[i].u32string() + U"\n";
+  }
+  t += U"\n[session]\n";
+  t += U"; The files open when Edit last closed, reopened when it starts with no files named.\n";
+  t += U"; restore = no turns that off (also in Options > Editor).\n";
+  t += U"restore = " + yesNo(restoreSession) + U"\n";
+  if (sessionW > 0 && sessionH > 0) t += U"screen = " + str(sessionW) + U"," + str(sessionH) + U"\n";
+  for (const SessionWindow& w : session) {
+    t += U"window = " + str(w.x) + U"," + str(w.y) + U"," + str(w.w) + U"," + str(w.h) + U"," +
+         str(w.zoomed ? 1 : 0) + U"," + str(w.line) + U"," + str(w.col) + U"," + str(w.top) + U"," +
+         w.file.u32string() + U"\n";
   }
   return t;
 }

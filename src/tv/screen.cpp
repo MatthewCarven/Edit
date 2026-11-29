@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "util/utf.h"
+
 namespace tv {
 
 Rect Rect::intersect(const Rect& o) const {
@@ -25,12 +27,32 @@ void ScreenBuffer::resize(int w, int h) {
 
 void ScreenBuffer::setClip(Rect r) { clip_ = r.intersect({0, 0, w_, h_}); }
 
+void ScreenBuffer::breakWide(int x, int y) {
+  if (cell(x, y).ch == 0) {
+    if (x > 0) cell(x - 1, y).ch = U' ';  // the left half loses its right half
+  } else if (x + 1 < w_ && cell(x + 1, y).ch == 0) {
+    cell(x + 1, y).ch = U' ';  // a wide char here: its right half goes
+  }
+}
+
 void ScreenBuffer::put(int x, int y, char32_t ch, Attr a) {
   if (!visible(x, y)) return;
-  Cell& c = cells_[static_cast<std::size_t>(y) * w_ + x];
-  c.ch = ch;
+  if (ch == 0) ch = U'·';  // a NUL in the text: 0 marks a wide char's right half here
+  breakWide(x, y);
+  Cell& c = cell(x, y);
   c.fg = a.fg;
   c.bg = a.bg;
+  if (utf::charWidth(ch) == 2) {
+    if (!visible(x + 1, y)) {
+      c.ch = U' ';  // half a wide character can't be shown
+      return;
+    }
+    breakWide(x + 1, y);
+    c.ch = ch;
+    cell(x + 1, y) = Cell{0, a.fg, a.bg};
+    return;
+  }
+  c.ch = ch;
 }
 
 void ScreenBuffer::setAttr(int x, int y, Attr a) {
@@ -42,7 +64,11 @@ void ScreenBuffer::setAttr(int x, int y, Attr a) {
 
 void ScreenBuffer::fill(Rect r, char32_t ch, Attr a) {
   const Rect rr = r.intersect(clip_);
+  if (ch == 0 || utf::charWidth(ch) == 2) ch = U' ';  // fills are one cell per character
   for (int y = rr.y; y < rr.bottom(); ++y) {
+    if (rr.empty()) break;
+    breakWide(rr.x, y);
+    breakWide(rr.right() - 1, y);
     for (int x = rr.x; x < rr.right(); ++x) {
       Cell& c = cells_[static_cast<std::size_t>(y) * w_ + x];
       c.ch = ch;
@@ -55,9 +81,10 @@ void ScreenBuffer::fill(Rect r, char32_t ch, Attr a) {
 int ScreenBuffer::text(int x, int y, std::u32string_view s, Attr a, int maxW) {
   int n = 0;
   for (char32_t ch : s) {
-    if (n >= maxW) break;
+    const int cw = utf::charWidth(ch);
+    if (n + cw > maxW) break;
     put(x + n, y, ch, a);
-    ++n;
+    n += cw;
   }
   return n;
 }
@@ -70,9 +97,10 @@ int ScreenBuffer::hotText(int x, int y, std::u32string_view s, Attr normal, Attr
       on = !on;
       continue;
     }
-    if (n >= maxW) break;
+    const int cw = utf::charWidth(ch);
+    if (n + cw > maxW) break;
     put(x + n, y, ch, on ? hot : normal);
-    ++n;
+    n += cw;
   }
   return n;
 }
@@ -103,7 +131,9 @@ void ScreenBuffer::shadow(Rect r, Attr a) {
 }
 
 int hotTextWidth(std::u32string_view s) {
-  return static_cast<int>(std::count_if(s.begin(), s.end(), [](char32_t c) { return c != U'~'; }));
+  int w = 0;
+  for (char32_t c : s) w += c == U'~' ? 0 : utf::charWidth(c);
+  return w;
 }
 
 char32_t hotKeyOf(std::u32string_view label) {

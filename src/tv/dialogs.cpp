@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "platform/console.h"
+#include "util/utf.h"
 
 namespace tv {
 
@@ -45,8 +46,16 @@ bool isCloseBox(const Rect& r, int x, int y) { return y == r.y && x >= r.x + 2 &
 void drawFrameTitle(ScreenBuffer& sb, const Rect& r, std::u32string_view title, Attr a) {
   if (title.empty() || r.w < 12) return;
   const int maxW = r.w - 12;
-  std::u32string t = U" " + std::u32string(title.substr(0, static_cast<std::size_t>(maxW))) + U" ";
-  const int x = r.x + (r.w - static_cast<int>(t.size())) / 2;
+  std::u32string t = U" ";
+  int w = 0;  // in cells: CJK takes two
+  for (char32_t c : title) {
+    const int cw = utf::charWidth(c);
+    if (w + cw > maxW) break;
+    t += c;
+    w += cw;
+  }
+  t += U" ";
+  const int x = r.x + (r.w - (w + 2)) / 2;
   sb.text(x, r.y, t, a);
 }
 

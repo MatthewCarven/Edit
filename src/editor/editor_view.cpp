@@ -41,15 +41,110 @@ void adjustForErase(Pos& p, Pos a, Pos b) {
   }
 }
 
+// The same for something that is just a line number (the top of the view).
+void adjustLineForInsert(int& line, Pos at, Pos end) {
+  Pos p{line, 0};
+  adjustForInsert(p, at, end);
+  line = p.line;
+}
+
+void adjustLineForErase(int& line, Pos a, Pos b) {
+  Pos p{line, 0};
+  adjustForErase(p, a, b);
+  line = p.line;
+}
+
 std::u32string num(int n) { return utf::u32(std::to_string(n)); }
+
+// The last column block copied, with its shape. The Windows clipboard gets
+// the plain text; a paste of exactly that text pastes the column instead.
+struct ColumnClip {
+  std::vector<std::u32string> lines;  // padded to the block's width
+  std::u32string plain;               // what went to the Windows clipboard
+};
+
+ColumnClip& columnClip() {
+  static ColumnClip clip;
+  return clip;
+}
+
+constexpr int kMaxCell = 100000;  // how far right a column selection can reach
+
+bool isEditCmd(Cmd c) {
+  switch (c) {
+    case Cmd::NewLine:
+    case Cmd::Tab:
+    case Cmd::BackTab:
+    case Cmd::Backspace:
+    case Cmd::Delete:
+    case Cmd::DelWordLeft:
+    case Cmd::DelWordRight:
+    case Cmd::DelLine:
+    case Cmd::DelToEol:
+    case Cmd::DuplicateLine:
+    case Cmd::MoveLineUp:
+    case Cmd::MoveLineDown:
+    case Cmd::Cut:
+    case Cmd::Paste:
+    case Cmd::Undo:
+    case Cmd::Redo:
+    case Cmd::BlockCopy:
+    case Cmd::BlockMove:
+    case Cmd::BlockDelete:
+    case Cmd::BlockIndent:
+    case Cmd::BlockUnindent: return true;
+    default: return false;
+  }
+}
+
+// Commands that work on a column selection; anything else turns it back
+// into an ordinary selection first.
+bool keepsColumn(Cmd c, bool extend) {
+  if (c >= Cmd::SetMark0 && c <= Cmd::SetMark9) return true;
+  switch (c) {
+    case Cmd::ColumnLeft:
+    case Cmd::ColumnRight:
+    case Cmd::ColumnUp:
+    case Cmd::ColumnDown:
+    case Cmd::ColumnToggle:
+    case Cmd::Copy:
+    case Cmd::Cut:
+    case Cmd::Paste:
+    case Cmd::Delete:
+    case Cmd::Backspace:
+    case Cmd::DelWordLeft:
+    case Cmd::DelWordRight:
+    case Cmd::NewLine:
+    case Cmd::Tab:
+    case Cmd::ScrollUp:
+    case Cmd::ScrollDown:
+    case Cmd::ToggleInsert: return true;
+    case Cmd::CharLeft:
+    case Cmd::CharRight:
+    case Cmd::LineUp:
+    case Cmd::LineDown: return extend;  // Shift+arrows change the column
+    default: return false;
+  }
+}
 
 }  // namespace
 
-EditorView::EditorView(Document* doc, const tv::Theme* theme) : doc_(doc), theme_(theme) {}
+EditorView::EditorView(Document* doc, const tv::Theme* theme) : doc_(doc), theme_(theme) {
+  if (doc_) doc_->attach(this);
+}
+
+EditorView::~EditorView() {
+  if (doc_) doc_->detach(this);
+}
 
 void EditorView::setDocument(Document* doc) {
-  doc_ = doc;
+  if (doc_ != doc) {
+    if (doc_) doc_->detach(this);
+    doc_ = doc;
+    if (doc_) doc_->attach(this);
+  }
   cur_ = anchor_ = {};
+  colSel_ = false;
   blockB_ = blockE_ = {};
   blockBSet_ = blockESet_ = blockShown_ = false;
   for (bool& m : markSet_) m = false;
@@ -64,23 +159,15 @@ tv::Rect EditorView::textRect() const {
   return {bounds.x + 1, bounds.y + 1, std::max(0, bounds.w - 2), std::max(0, bounds.h - 2)};
 }
 
-int EditorView::visualCol(int line, int col) const {
-  const std::u32string& s = doc_->buf.line(line);
-  const int n = std::min(col, static_cast<int>(s.size()));
-  int vx = 0;
-  for (int i = 0; i < n; ++i) vx += s[static_cast<std::size_t>(i)] == U'\t' ? tabSize - vx % tabSize : 1;
-  return vx;
-}
+int EditorView::visualCol(int line, int col) const { return ::visualCol(doc_->buf.line(line), col, tabSize); }
 
-int EditorView::colFromVisual(int line, int vx) const {
-  const std::u32string& s = doc_->buf.line(line);
-  int x = 0;
-  for (int i = 0; i < static_cast<int>(s.size()); ++i) {
-    const int w = s[static_cast<std::size_t>(i)] == U'\t' ? tabSize - x % tabSize : 1;
-    if (x + w > vx) return i;
-    x += w;
-  }
-  return static_cast<int>(s.size());
+int EditorView::colFromVisual(int line, int vx) const { return colAtVisual(doc_->buf.line(line), vx, tabSize); }
+
+int EditorView::cursorVx() const { return colSel_ ? colCurVx_ : visualCol(cur_.line, cur_.col); }
+
+bool EditorView::hasSelection() const {
+  if (colSel_) return colAnchorVx_ != colCurVx_;
+  return cur_ != anchor_;
 }
 
 Pos EditorView::posFromPoint(int x, int y) const {
@@ -102,7 +189,7 @@ void EditorView::scrollToCursor() {
   } else if (cur_.line >= top_ + t.h) {
     top_ = cur_.line - t.h + 1;
   }
-  const int vx = visualCol(cur_.line, cur_.col);
+  const int vx = cursorVx();
   if (vx < left_) {
     left_ = vx;
   } else if (vx >= left_ + t.w) {
@@ -112,6 +199,7 @@ void EditorView::scrollToCursor() {
 
 void EditorView::moveTo(Pos p, bool extend, bool keepPrefX) {
   p = doc_->buf.clamp(p);
+  colSel_ = false;
   cur_ = p;
   if (!extend) anchor_ = p;
   if (!keepPrefX) prefVx_ = -1;
@@ -208,6 +296,125 @@ void EditorView::message(const std::u32string& m, bool error) {
   if (onMessage) onMessage(m, error);
 }
 
+bool EditorView::refuseEdit() {
+  if (!readOnly) return false;
+  message(U"This window is read-only", true);
+  return true;
+}
+
+// --- column blocks ---
+
+ColumnRect EditorView::columnRect() const {
+  ColumnRect r;
+  r.line1 = std::min(colAnchorLine_, cur_.line);
+  r.line2 = std::max(colAnchorLine_, cur_.line);
+  r.vx1 = std::min(colAnchorVx_, colCurVx_);
+  r.vx2 = std::max(colAnchorVx_, colCurVx_);
+  return r;
+}
+
+void EditorView::startColumn() {
+  if (colSel_) return;
+  colSel_ = true;
+  colAnchorLine_ = anchor_.line;
+  colAnchorVx_ = visualCol(anchor_.line, anchor_.col);
+  colCurVx_ = visualCol(cur_.line, cur_.col);
+}
+
+void EditorView::syncColumnCursor() {
+  const TextBuffer& b = doc_->buf;
+  cur_.line = std::clamp(cur_.line, 0, b.lineCount() - 1);
+  colAnchorLine_ = std::clamp(colAnchorLine_, 0, b.lineCount() - 1);
+  cur_.col = colFromVisual(cur_.line, colCurVx_);
+  anchor_ = {colAnchorLine_, colFromVisual(colAnchorLine_, colAnchorVx_)};
+}
+
+void EditorView::columnMove(int dLine, int dCell) {
+  startColumn();
+  const TextBuffer& b = doc_->buf;
+  const int line = std::clamp(cur_.line + dLine, 0, b.lineCount() - 1);
+  if (dCell != 0) {
+    // Inside the text, a step is one character (a tab or a wide character
+    // is crossed whole); past the end of the line, one cell.
+    const int endVx = visualCol(line, b.lineLength(line));
+    if (dCell > 0) {
+      if (colCurVx_ < endVx) {
+        colCurVx_ = visualCol(line, colFromVisual(line, colCurVx_) + 1);
+      } else {
+        colCurVx_ = std::min(colCurVx_ + 1, kMaxCell);
+      }
+    } else if (colCurVx_ > 0) {
+      if (colCurVx_ > endVx) {
+        --colCurVx_;
+      } else {
+        const int i = colFromVisual(line, colCurVx_);
+        const int start = visualCol(line, i);
+        colCurVx_ = start < colCurVx_ ? start : i > 0 ? visualCol(line, i - 1) : 0;
+      }
+    }
+  }
+  cur_.line = line;
+  syncColumnCursor();
+  prefVx_ = -1;
+  lastEditKind_ = EditKind::Other;
+  scrollToCursor();
+}
+
+void EditorView::copyColumn(bool cut) {
+  const ColumnRect r = columnRect();
+  ColumnClip& clip = columnClip();
+  clip.lines = columnCopy(doc_->buf, r, tabSize);
+  clip.plain = columnPlainText(doc_->buf, r, tabSize);
+  if (!plat::clipboardSet(clip.plain)) {
+    clip = {};
+    message(U"Couldn't open the clipboard (another program has it?)", true);
+    return;
+  }
+  if (cut) {
+    beginEdit(EditKind::Other, false);
+    deleteColumn();
+    endEdit(EditKind::Other);
+  }
+}
+
+void EditorView::deleteColumn() {
+  const ColumnRect r = columnRect();
+  for (const ColumnSpan& sp : columnSpans(doc_->buf, r, tabSize)) {
+    if (sp.c1 < sp.c2) del({sp.line, sp.c1}, {sp.line, sp.c2});
+  }
+  // The cursor goes to the block's top left, as a deleted block's does.
+  const int line = std::clamp(r.line1, 0, doc_->buf.lineCount() - 1);
+  cur_ = anchor_ = {line, colAtOrAfterVisual(doc_->buf.line(line), r.vx1, tabSize)};
+  colSel_ = false;
+}
+
+void EditorView::pasteColumn(const std::vector<std::u32string>& lines) {
+  if (lines.empty()) return;
+  // Where the block's top left goes: a selection's start (it's replaced), or
+  // the cursor's cell, which in column mode may be past the end of the line.
+  int line = cur_.line, vx = cursorVx();
+  if (colSel_) {
+    const ColumnRect r = columnRect();
+    line = r.line1;
+    vx = r.vx1;
+  } else if (hasSelection()) {
+    const Pos a = std::min(cur_, anchor_);
+    line = a.line;
+    vx = visualCol(a.line, a.col);
+  }
+  beginEdit(EditKind::Paste, false);
+  if (hasSelection()) deleteSelection();
+  colSel_ = false;
+  for (const ColumnInsert& in : columnPastePlan(doc_->buf, line, vx, lines, tabSize)) ins(in.at, in.text);
+  // The cursor ends just after the first line of the block, so pasting again
+  // puts the next copy beside it.
+  const std::u32string& s = doc_->buf.line(line);
+  const int endVx = vx + ::visualCol(lines.front(), static_cast<int>(lines.front().size()), tabSize);
+  cur_ = anchor_ = {line, colAtOrAfterVisual(s, endVx, tabSize)};
+  endEdit(EditKind::Paste);
+  lastTyped_ = 0;
+}
+
 // --- edits ---
 
 void EditorView::beginEdit(EditKind kind, bool tryMerge) {
@@ -215,6 +422,7 @@ void EditorView::beginEdit(EditKind kind, bool tryMerge) {
 }
 
 void EditorView::endEdit(EditKind kind) {
+  colSel_ = false;
   doc_->endStep({cur_, anchor_});
   lastEditKind_ = kind;
   lastEditPos_ = cur_;
@@ -224,7 +432,7 @@ void EditorView::endEdit(EditKind kind) {
 
 Pos EditorView::ins(Pos at, std::u32string_view text) {
   at = doc_->buf.clamp(at);
-  const Pos end = doc_->insert(at, text);
+  const Pos end = doc_->insert(at, text, this);
   adjustForInsert(blockB_, at, end);
   adjustForInsert(blockE_, at, end);
   for (Pos& m : marks_) adjustForInsert(m, at, end);
@@ -235,13 +443,17 @@ void EditorView::del(Pos a, Pos b) {
   a = doc_->buf.clamp(a);
   b = doc_->buf.clamp(b);
   if (b < a) std::swap(a, b);
-  doc_->erase(a, b);
+  doc_->erase(a, b, this);
   adjustForErase(blockB_, a, b);
   adjustForErase(blockE_, a, b);
   for (Pos& m : marks_) adjustForErase(m, a, b);
 }
 
 void EditorView::deleteSelection() {
+  if (colSel_) {
+    deleteColumn();
+    return;
+  }
   const Pos a = std::min(cur_, anchor_);
   const Pos b = std::max(cur_, anchor_);
   del(a, b);
@@ -254,6 +466,36 @@ void EditorView::clampMarks() {
   anchor_ = b.clamp(anchor_);
   blockB_ = b.clamp(blockB_);
   blockE_ = b.clamp(blockE_);
+}
+
+void EditorView::textInserted(Pos at, Pos end) {
+  adjustForInsert(cur_, at, end);
+  adjustForInsert(anchor_, at, end);
+  adjustForInsert(blockB_, at, end);
+  adjustForInsert(blockE_, at, end);
+  for (Pos& m : marks_) adjustForInsert(m, at, end);
+  adjustForInsert(dragA_, at, end);
+  adjustForInsert(dragB_, at, end);
+  adjustLineForInsert(colAnchorLine_, at, end);
+  adjustLineForInsert(top_, at, end);  // the same text stays at the top
+  top_ = std::clamp(top_, 0, maxTop());
+  lastEditKind_ = EditKind::Other;  // don't merge into another view's typing
+  lastEditPos_ = {-1, -1};
+}
+
+void EditorView::textErased(Pos a, Pos b) {
+  adjustForErase(cur_, a, b);
+  adjustForErase(anchor_, a, b);
+  adjustForErase(blockB_, a, b);
+  adjustForErase(blockE_, a, b);
+  for (Pos& m : marks_) adjustForErase(m, a, b);
+  adjustForErase(dragA_, a, b);
+  adjustForErase(dragB_, a, b);
+  adjustLineForErase(colAnchorLine_, a, b);
+  adjustLineForErase(top_, a, b);
+  top_ = std::clamp(top_, 0, maxTop());
+  lastEditKind_ = EditKind::Other;
+  lastEditPos_ = {-1, -1};
 }
 
 void EditorView::indentLines(int l1, int l2, bool indent) {
@@ -322,6 +564,7 @@ void EditorView::moveLines(int dir) {
 }
 
 void EditorView::typeChar(char32_t ch) {
+  if (refuseEdit()) return;
   // Typing merges into one undo step per word: a space followed by a letter
   // starts a new one.
   const bool merge = !hasSelection() && !(isSpace(lastTyped_) && !isSpace(ch));
@@ -334,6 +577,7 @@ void EditorView::typeChar(char32_t ch) {
 }
 
 void EditorView::pasteText(std::u32string text) {
+  if (refuseEdit()) return;
   std::u32string clean;
   clean.reserve(text.size());
   for (std::size_t i = 0; i < text.size(); ++i) {
@@ -345,11 +589,33 @@ void EditorView::pasteText(std::u32string text) {
     }
   }
   if (clean.empty()) return;
+  // A terminal's own paste of a column block Edit copied: paste the column.
+  if (const ColumnClip& clip = columnClip(); !clip.lines.empty() && clean == clip.plain) {
+    pasteColumn(clip.lines);
+    return;
+  }
   beginEdit(EditKind::Paste, false);
   if (hasSelection()) deleteSelection();
   cur_ = anchor_ = ins(cur_, clean);
   endEdit(EditKind::Paste);
   lastTyped_ = 0;
+}
+
+void EditorView::restoreState(Pos cursor, int top) {
+  colSel_ = false;
+  cur_ = anchor_ = doc_->buf.clamp(cursor);
+  prefVx_ = -1;
+  top_ = std::clamp(top, 0, maxTop());
+  scrollToCursor();
+}
+
+void EditorView::replaceAll(std::u32string_view text) {
+  beginEdit(EditKind::Other, false);
+  del({0, 0}, doc_->buf.endPos());
+  ins({0, 0}, text);
+  cur_ = anchor_ = {0, 0};
+  endEdit(EditKind::Other);
+  top_ = left_ = 0;
 }
 
 void EditorView::gotoLine(int oneBased) {
@@ -365,6 +631,21 @@ bool EditorView::exec(Cmd c, bool extend) {
   const int count = b.lineCount();
   const int line = cur_.line;
   const int len = b.lineLength(line);
+
+  if (readOnly && isEditCmd(c)) {
+    refuseEdit();
+    return true;
+  }
+  if (colSel_ && !keepsColumn(c, extend)) colSel_ = false;
+  if (colSel_ && extend) {
+    switch (c) {
+      case Cmd::CharLeft: columnMove(0, -1); return true;
+      case Cmd::CharRight: columnMove(0, 1); return true;
+      case Cmd::LineUp: columnMove(-1, 0); return true;
+      case Cmd::LineDown: columnMove(1, 0); return true;
+      default: break;
+    }
+  }
 
   if (c >= Cmd::SetMark0 && c <= Cmd::SetMark9) {
     const int n = static_cast<int>(c) - static_cast<int>(Cmd::SetMark0);
@@ -466,6 +747,23 @@ bool EditorView::exec(Cmd c, bool extend) {
       return true;
     case Cmd::GotoBlockEnd:
       if (blockESet_) moveTo(blockE_, extend);
+      return true;
+
+    // --- column blocks ---
+    case Cmd::ColumnLeft: columnMove(0, -1); return true;
+    case Cmd::ColumnRight: columnMove(0, 1); return true;
+    case Cmd::ColumnUp: columnMove(-1, 0); return true;
+    case Cmd::ColumnDown: columnMove(1, 0); return true;
+    case Cmd::ColumnToggle:
+      if (colSel_) {
+        colSel_ = false;
+        message(U"Column block off: the selection runs from line to line again");
+      } else if (cur_ != anchor_) {
+        startColumn();
+        message(U"Column block: Shift+arrows change it; Ctrl+K N turns it off");
+      } else {
+        message(U"Select some text first: Ctrl+K N makes the selection a column block");
+      }
       return true;
 
     // --- editing ---
@@ -624,6 +922,7 @@ bool EditorView::exec(Cmd c, bool extend) {
       moveLines(1);
       return true;
     case Cmd::SelectAll:
+      colSel_ = false;
       anchor_ = {0, 0};
       cur_ = b.endPos();
       prefVx_ = -1;
@@ -631,15 +930,21 @@ bool EditorView::exec(Cmd c, bool extend) {
       scrollToCursor();
       return true;
     case Cmd::ClearSelection:
+      colSel_ = false;
       anchor_ = cur_;
       return true;
     case Cmd::Copy:
     case Cmd::Cut: {
+      if (colSel_ && hasSelection()) {
+        copyColumn(c == Cmd::Cut);
+        return true;
+      }
       Pos a, e;
       if (!activeRange(a, e)) {
         message(U"Nothing is selected");
         return true;
       }
+      columnClip() = {};  // an ordinary copy ends the last column block's turn
       if (!plat::clipboardSet(b.text(a, e))) {
         message(U"Couldn't open the clipboard (another program has it?)", true);
         return true;
@@ -663,6 +968,7 @@ bool EditorView::exec(Cmd c, bool extend) {
     }
     case Cmd::Undo:
     case Cmd::Redo: {
+      colSel_ = false;
       SelState s{};
       const bool ok = c == Cmd::Undo ? doc_->undo(s) : doc_->redo(s);
       if (!ok) {
@@ -828,6 +1134,7 @@ std::u32string EditorView::singleLineSelection() const {
 }
 
 void EditorView::select(Pos a, Pos b) {
+  colSel_ = false;
   anchor_ = doc_->buf.clamp(a);
   cur_ = doc_->buf.clamp(b);
   prefVx_ = -1;
@@ -924,21 +1231,35 @@ bool EditorView::handleEvent(const tv::Event& e) {
     }
     if (!t.contains(m.x, m.y)) return false;
     const Pos p = posFromPoint(m.x, m.y);
-    if ((m.mods & tv::ModShift) && m.clicks == 1) {
+    dragX_ = m.x;
+    dragY_ = m.y;
+    if (m.mods & tv::ModAlt) {
+      // Alt+drag: a column block, reaching past the ends of short lines.
+      colSel_ = true;
+      colAnchorLine_ = p.line;
+      colAnchorVx_ = colCurVx_ = std::max(0, left_ + (m.x - t.x));
+      cur_.line = p.line;
+      syncColumnCursor();
+      dragMode_ = 4;
+    } else if ((m.mods & tv::ModShift) && m.clicks == 1) {
+      colSel_ = false;
       cur_ = p;  // extend from the existing anchor
       dragMode_ = 1;
     } else if (m.clicks == 2) {
+      colSel_ = false;
       wordAt(p, dragA_, dragB_);
       anchor_ = dragA_;
       cur_ = dragB_;
       dragMode_ = 2;
     } else if (m.clicks == 3) {
+      colSel_ = false;
       dragA_ = {p.line, 0};
       dragB_ = p.line + 1 < doc_->buf.lineCount() ? Pos{p.line + 1, 0} : Pos{p.line, doc_->buf.lineLength(p.line)};
       anchor_ = dragA_;
       cur_ = dragB_;
       dragMode_ = 3;
     } else {
+      colSel_ = false;
       cur_ = anchor_ = p;
       dragMode_ = 1;
     }
@@ -949,26 +1270,9 @@ bool EditorView::handleEvent(const tv::Event& e) {
     return true;
   }
   if (m.kind == tv::MouseKind::Move && dragging_ && (m.buttons & 1)) {
-    const Pos p = posFromPoint(m.x, m.y);
-    if (dragMode_ == 1) {
-      cur_ = p;
-    } else {
-      Pos a, b;
-      if (dragMode_ == 2) {
-        wordAt(p, a, b);
-      } else {
-        a = {p.line, 0};
-        b = p.line + 1 < doc_->buf.lineCount() ? Pos{p.line + 1, 0} : Pos{p.line, doc_->buf.lineLength(p.line)};
-      }
-      if (p < dragA_) {
-        anchor_ = dragB_;
-        cur_ = a;
-      } else {
-        anchor_ = dragA_;
-        cur_ = std::max(b, dragB_);
-      }
-    }
-    scrollToCursor();
+    dragX_ = m.x;
+    dragY_ = m.y;
+    dragTo(m.x, m.y);
     return true;
   }
   if (m.kind == tv::MouseKind::Up && m.button == 1 && dragging_) {
@@ -978,11 +1282,46 @@ bool EditorView::handleEvent(const tv::Event& e) {
   return false;
 }
 
+bool EditorView::dragOutside() const { return dragging_ && !textRect().contains(dragX_, dragY_); }
+
+void EditorView::dragTick() {
+  if (dragOutside()) dragTo(dragX_, dragY_);
+}
+
+void EditorView::dragTo(int x, int y) {
+  // Outside the text, posFromPoint gives a line or column past the edge and
+  // scrollToCursor brings it into view: that is the auto-scroll.
+  const Pos p = posFromPoint(x, y);
+  if (dragMode_ == 4) {
+    colCurVx_ = std::clamp(left_ + (x - textRect().x), 0, kMaxCell);
+    cur_.line = p.line;
+    syncColumnCursor();
+  } else if (dragMode_ == 1) {
+    cur_ = p;
+  } else {
+    Pos a, b;
+    if (dragMode_ == 2) {
+      wordAt(p, a, b);
+    } else {
+      a = {p.line, 0};
+      b = p.line + 1 < doc_->buf.lineCount() ? Pos{p.line + 1, 0} : Pos{p.line, doc_->buf.lineLength(p.line)};
+    }
+    if (p < dragA_) {
+      anchor_ = dragB_;
+      cur_ = a;
+    } else {
+      anchor_ = dragA_;
+      cur_ = std::max(b, dragB_);
+    }
+  }
+  scrollToCursor();
+}
+
 // --- drawing ---
 
 bool EditorView::cursor(int& x, int& y, bool& block) const {
   const tv::Rect t = textRect();
-  const int cx = t.x + visualCol(cur_.line, cur_.col) - left_;
+  const int cx = t.x + cursorVx() - left_;
   const int cy = t.y + cur_.line - top_;
   if (!t.contains(cx, cy)) return false;
   x = cx;
@@ -1003,8 +1342,10 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
 
   // Title: the full path, as Turbo C++ shows it, or just the name if the
   // path won't fit between the frame icons.
-  std::u32string title = doc_->untitled() ? doc_->displayName() : doc_->path.u32string();
-  if (static_cast<int>(title.size()) > r.w - 12) title = doc_->displayName();
+  std::u32string title = doc_->untitled() || doc_->special() ? doc_->displayName() : doc_->path.u32string();
+  const std::u32string suffix = viewNumber > 0 ? U":" + num(viewNumber) : U"";
+  if (utf::textWidth(title + suffix) > r.w - 12) title = doc_->displayName();
+  title += suffix;
   tv::drawFrameTitle(sb, r, title, dragging ? T.frameDrag : active ? T.title : T.framePassive);
   if (active && !dragging) {
     sb.put(r.x + 2, r.y, U'[', frameAttr);
@@ -1020,12 +1361,14 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
 
   // Bottom frame: modified marker and line:column, as Turbo C++ shows them.
   if (doc_->modified()) sb.put(r.x + 1, r.bottom() - 1, U'*', active ? T.frameIcon : frameAttr);
-  const std::u32string pos = U" " + num(cur_.line + 1) + U":" + num(visualCol(cur_.line, cur_.col) + 1) + U" ";
+  const std::u32string pos = U" " + num(cur_.line + 1) + U":" + num(cursorVx() + 1) + U" ";
   sb.text(r.x + 3, r.bottom() - 1, pos, frameAttr, 14);
 
   const tv::Rect t = textRect();
   Pos sa{}, se{};
-  const bool sel = hasSelection();
+  const bool sel = hasSelection() && !colSel_;
+  const bool colOn = colSel_ && hasSelection();
+  const ColumnRect cr = colOn ? columnRect() : ColumnRect{};
   if (sel) {
     sa = std::min(cur_, anchor_);
     se = std::max(cur_, anchor_);
@@ -1082,26 +1425,46 @@ void EditorView::draw(tv::ScreenBuffer& sb) {
     } else {
       toks.clear();
     }
+    // A column block: the characters starting inside it on this line.
+    int c1 = -1, c2 = -1;
+    const bool colLine = colOn && li >= cr.line1 && li <= cr.line2;
+    if (colLine) {
+      c1 = colAtOrAfterVisual(s, cr.vx1, tabSize);
+      c2 = colAtOrAfterVisual(s, cr.vx2, tabSize);
+    }
     int vx = 0;
     for (int i = 0; i <= static_cast<int>(s.size()); ++i) {
       const Pos p{li, i};
       if (i == static_cast<int>(s.size())) {
-        // Show a selected line break as one highlighted cell.
-        if (selected(p)) sb.put(t.x + vx - left_, y, U' ', T.selected);
+        if (colLine) {
+          // The block's cells past the end of the line.
+          for (int x = std::max(vx, cr.vx1); x < cr.vx2 && x - left_ < t.w; ++x) {
+            sb.put(t.x + x - left_, y, U' ', T.selected);
+          }
+        } else if (selected(p)) {
+          sb.put(t.x + vx - left_, y, U' ', T.selected);  // a selected line break: one cell
+        }
         break;
       }
       const char32_t ch = s[static_cast<std::size_t>(i)];
-      const int w = ch == U'\t' ? tabSize - vx % tabSize : 1;
+      const int w = charCells(ch, vx, tabSize);
       if (vx + w > left_ && vx - left_ < t.w) {
         tv::Attr a = T.text;
-        if (selected(p)) {
+        if (colLine ? (i >= c1 && i < c2) : selected(p)) {
           a = T.selected;
         } else if (p == brA || p == brB) {
           a = T.bracket;
         } else if (i < static_cast<int>(toks.size())) {
           a = tokenAttr(toks[static_cast<std::size_t>(i)]);
         }
-        for (int k = 0; k < w; ++k) sb.put(t.x + vx + k - left_, y, ch == U'\t' ? U' ' : ch, a);
+        const int sx = t.x + vx - left_;
+        if (ch == U'\t') {
+          for (int k = 0; k < w; ++k) sb.put(sx + k, y, U' ', a);
+        } else if (vx < left_) {
+          sb.put(sx + 1, y, U' ', a);  // only the right half of a wide character shows
+        } else {
+          sb.put(sx, y, ch, a);  // cut off by the right edge, a wide character shows as a space
+        }
       }
       vx += w;
     }

@@ -36,6 +36,9 @@ constexpr NamedCmd kCmdNames[] = {
     {Cmd::WindowList, U"WindowList"}, {Cmd::Menu, U"Menu"}, {Cmd::OptionsEditor, U"OptionsEditor"},
     {Cmd::OptionsColors, U"OptionsColors"}, {Cmd::About, U"About"}, {Cmd::Find, U"Find"},
     {Cmd::Replace, U"Replace"}, {Cmd::SearchAgain, U"SearchAgain"}, {Cmd::MatchBracket, U"MatchBracket"},
+    {Cmd::ColumnLeft, U"ColumnLeft"}, {Cmd::ColumnRight, U"ColumnRight"}, {Cmd::ColumnUp, U"ColumnUp"},
+    {Cmd::ColumnDown, U"ColumnDown"}, {Cmd::ColumnToggle, U"ColumnToggle"}, {Cmd::NewView, U"NewView"},
+    {Cmd::ShowClipboard, U"ShowClipboard"},
 };
 
 bool same(std::u32string_view a, std::u32string_view b) {
@@ -221,6 +224,12 @@ Keymap::Keymap() {
   bind(main_, kUp, A, Cmd::MoveLineUp);
   bind(main_, kDown, A, Cmd::MoveLineDown);
 
+  // Column blocks: Alt+Shift+arrows (and Alt+drag, and Ctrl+K N below).
+  bind(main_, kLeft, A | S, Cmd::ColumnLeft);
+  bind(main_, kRight, A | S, Cmd::ColumnRight);
+  bind(main_, kUp, A | S, Cmd::ColumnUp);
+  bind(main_, kDown, A | S, Cmd::ColumnDown);
+
   // Editing.
   bind(main_, kEnter, N, Cmd::NewLine);
   bind(main_, kTab, N, Cmd::Tab);
@@ -291,6 +300,7 @@ Keymap::Keymap() {
   bind(ctrlK_, 'T', N, Cmd::MarkWord);
   bind(ctrlK_, 'L', N, Cmd::MarkLine);
   bind(ctrlK_, 'S', N, Cmd::Save);
+  bind(ctrlK_, 'N', N, Cmd::ColumnToggle);
 
   // Ctrl+Q: quick movement.
   bind(ctrlQ_, 'S', N, Cmd::LineStart);

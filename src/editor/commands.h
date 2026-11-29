@@ -91,6 +91,15 @@ enum class Cmd {
   MatchBracket,
   SetMark0, SetMark1, SetMark2, SetMark3, SetMark4, SetMark5, SetMark6, SetMark7, SetMark8, SetMark9,
   GotoMark0, GotoMark1, GotoMark2, GotoMark3, GotoMark4, GotoMark5, GotoMark6, GotoMark7, GotoMark8, GotoMark9,
+
+  // M3 part 2.
+  ColumnLeft,    // Alt+Shift+arrows: select a column block
+  ColumnRight,
+  ColumnUp,
+  ColumnDown,
+  ColumnToggle,  // Ctrl+K N: the selection becomes a column block, or back
+  NewView,       // Window > New view: another window on the same file
+  ShowClipboard, // Edit > Show clipboard
 };
 
 inline bool isMovement(Cmd c) { return c >= Cmd::CharLeft && c <= Cmd::GotoBlockEnd; }

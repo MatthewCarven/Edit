@@ -11,8 +11,11 @@
 #include "tv/screen.h"
 #include "tv/theme.h"
 
+// A window: a view onto a document that other windows may share (Window >
+// New view). The view is declared after the document so it is destroyed
+// first, while it can still let go of the document.
 struct EditWindow {
-  std::unique_ptr<Document> doc;
+  std::shared_ptr<Document> doc;
   std::unique_ptr<EditorView> view;
   tv::Rect restore{};  // where the window was before it was zoomed
 };
@@ -27,7 +30,8 @@ class Desktop {
 
   // A new window: the first fills the desktop, later ones step in from the
   // top left. Gets the lowest free number and comes to the front.
-  EditWindow* add(std::unique_ptr<Document> doc, const tv::Theme* theme);
+  EditWindow* add(std::shared_ptr<Document> doc, const tv::Theme* theme);
+  int viewsOf(const Document* d) const;  // how many windows show it
   void remove(EditWindow* w);
   void activate(EditWindow* w);
   void next();  // F6: the front window goes to the back
@@ -50,6 +54,11 @@ class Desktop {
   };
   MouseResult mouse(const tv::MouseEvent& m);
   bool dragging() const { return drag_ != Drag::None; }
+
+  // A text selection is being dragged with the mouse held outside the text:
+  // the app calls dragTick() often, to keep scrolling.
+  bool autoScrolling() const;
+  void dragTick();
 
  private:
   void updateFlags();

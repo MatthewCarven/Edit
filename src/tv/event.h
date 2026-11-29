@@ -69,7 +69,9 @@ struct MouseEvent {
   std::uint8_t mods = ModNone;
 };
 
-enum class EventType { None, Key, Mouse, Paste, Resize };
+// Close: the console window is closing (its X, or the terminal tab). The
+// app has a few seconds to save what it must; see plat::Console.
+enum class EventType { None, Key, Mouse, Paste, Resize, Close };
 
 struct Event {
   EventType type = EventType::None;

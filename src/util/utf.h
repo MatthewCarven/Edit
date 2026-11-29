@@ -32,4 +32,11 @@ bool toCp1252(std::u32string_view in, std::string& out);  // false if a char won
 // Convenience for literals written in UTF-8 source.
 inline std::u32string u32(std::string_view s) { return fromUtf8(s); }
 
+// Terminal cells a code point takes: 2 for East Asian wide and fullwidth
+// characters (CJK, Hangul, kana, fullwidth forms) and emoji shown as emoji,
+// 1 for everything else. Like wcwidth(), from Unicode 16's EastAsianWidth
+// and emoji tables. Combining marks and joiners still count 1 (see TODO.md).
+int charWidth(char32_t c);
+int textWidth(std::u32string_view s);  // the sum of charWidth
+
 }  // namespace utf

@@ -4,7 +4,7 @@
 
 #include "tv/layout.h"
 
-EditWindow* Desktop::add(std::unique_ptr<Document> doc, const tv::Theme* theme) {
+EditWindow* Desktop::add(std::shared_ptr<Document> doc, const tv::Theme* theme) {
   auto w = std::make_unique<EditWindow>();
   w->doc = std::move(doc);
   w->view = std::make_unique<EditorView>(w->doc.get(), theme);
@@ -62,8 +62,35 @@ EditWindow* Desktop::byNumber(int n) const {
   return nullptr;
 }
 
+int Desktop::viewsOf(const Document* d) const {
+  int n = 0;
+  for (const auto& w : wins) n += w->doc.get() == d;
+  return n;
+}
+
 void Desktop::updateFlags() {
-  for (const auto& w : wins) w->view->active = w.get() == active();
+  // Windows showing the same file are numbered :1, :2... in window order.
+  auto order = [this](std::size_t i) {
+    const int n = wins[i]->view->windowNumber;
+    return n ? n : 100 + static_cast<int>(i);
+  };
+  for (std::size_t i = 0; i < wins.size(); ++i) {
+    EditorView& v = *wins[i]->view;
+    v.active = wins[i].get() == active();
+    int same = 0, rank = 1;
+    for (std::size_t j = 0; j < wins.size(); ++j) {
+      if (wins[j]->doc != wins[i]->doc) continue;
+      ++same;
+      if (order(j) < order(i)) ++rank;
+    }
+    v.viewNumber = same > 1 ? rank : 0;
+  }
+}
+
+bool Desktop::autoScrolling() const { return editorCapture_ && active() && active()->view->dragOutside(); }
+
+void Desktop::dragTick() {
+  if (autoScrolling()) active()->view->dragTick();
 }
 
 void Desktop::setBounds(EditWindow* w, tv::Rect r) {

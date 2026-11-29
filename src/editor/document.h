@@ -1,6 +1,7 @@
 #pragma once
 // A document: the text, where it lives on disk, how it's encoded, and its
-// undo history. Several views may share one document (from M3).
+// undo history. Several views may share one document (Window > New view):
+// each is told about every change, so it can keep its marks on the text.
 
 #include <cstdint>
 #include <filesystem>
@@ -20,6 +21,15 @@ struct SelState {
   Pos anchor;
 };
 
+// Told about every change to a document's text, undo and redo included.
+class DocObserver {
+ public:
+  virtual void textInserted(Pos at, Pos end) = 0;  // [at, end) is new text
+  virtual void textErased(Pos a, Pos b) = 0;       // what was [a, b) is gone
+ protected:
+  ~DocObserver() = default;
+};
+
 class Document {
  public:
   TextBuffer buf;
@@ -33,14 +43,32 @@ class Document {
 
   std::u32string displayName() const;  // file name, or NONAME00.TXT, NONAME01.TXT...
   int untitledNumber = 0;
-  bool untitled() const { return path.empty(); }
+  bool untitled() const { return path.empty() && specialName.empty(); }
+
+  // A window that isn't a file, such as the clipboard: shown under this name,
+  // never saved, read-only.
+  std::u32string specialName;
+  bool special() const { return !specialName.empty(); }
+
+  // Views onto this document. Changes are reported to every observer but the
+  // `source` passed to insert/erase (the view making the change looks after
+  // its own marks).
+  void attach(DocObserver* o);
+  void detach(DocObserver* o);
+  int observerCount() const { return static_cast<int>(observers_.size()); }
+
+  // Recovery files, written when the console is closed with unsaved changes:
+  // the text as save() would write it, at <file>.edit-recover.
+  static std::filesystem::path recoveryPathFor(const std::filesystem::path& file);
+  bool writeRecovery(const std::filesystem::path& p, std::u32string& error) const;
+  static bool readRecovery(const std::filesystem::path& p, std::u32string& text, std::u32string& error);
 
   // --- editing, recorded for undo ---
   // Every change happens between beginStep and endStep. A step with no changes
   // leaves no trace. `tryMerge` asks to extend the previous step of the same kind.
   void beginStep(EditKind kind, SelState before, bool tryMerge);
-  Pos insert(Pos at, std::u32string_view text);
-  std::u32string erase(Pos a, Pos b);
+  Pos insert(Pos at, std::u32string_view text, DocObserver* source = nullptr);
+  std::u32string erase(Pos a, Pos b, DocObserver* source = nullptr);
   void endStep(SelState after);
 
   bool canUndo() const { return !undo_.empty(); }
@@ -82,6 +110,10 @@ class Document {
 
   void ensureStep();
   std::uint64_t currentId() const { return undo_.empty() ? 0 : undo_.back().id; }
+  void notifyInsert(Pos at, Pos end, DocObserver* source);
+  void notifyErase(Pos a, Pos b, DocObserver* source);
+
+  std::vector<DocObserver*> observers_;
 
   std::vector<Step> undo_;
   std::vector<Step> redo_;

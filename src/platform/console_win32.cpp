@@ -28,6 +28,7 @@ constexpr char32_t kCp437Low[32] = {
 };
 
 char32_t displayable(char32_t c) {
+  if (c == 0) return U' ';  // never reached for a wide char's right half, which is skipped
   if (c < 0x20) return kCp437Low[c];
   if (c == 0x7F) return U'⌂';
   if (c >= 0x80 && c < 0xA0) return U'¿';
@@ -123,13 +124,28 @@ namespace {
 
 Console::Impl* g_active = nullptr;
 
+// The console's close (its X, a terminal tab closing) arrives on a thread
+// Windows makes for it. That thread only sets g_closing and waits for
+// g_closeDone, which the main thread sets once it has saved what it must
+// (Console::exitAfterClose). Windows ends the process about five seconds
+// after the close, or as soon as the handler returns.
+HANDLE g_closing = nullptr;
+HANDLE g_closeDone = nullptr;
+
 BOOL WINAPI ctrlHandler(DWORD type) {
   switch (type) {
     case CTRL_C_EVENT:
     case CTRL_BREAK_EVENT:
       return TRUE;  // never let a stray Ctrl+Break kill unsaved work
+    case CTRL_CLOSE_EVENT:
+    case CTRL_LOGOFF_EVENT:
+    case CTRL_SHUTDOWN_EVENT:
+      if (g_closing && g_closeDone) {
+        SetEvent(g_closing);
+        WaitForSingleObject(g_closeDone, 4500);
+      }
+      return FALSE;
     default:
-      if (g_active) g_active->restore();
       return FALSE;
   }
 }
@@ -484,6 +500,8 @@ bool Console::open(std::u32string& error) {
 
   d.isOpen = true;
   g_active = &d;
+  if (!g_closing) g_closing = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (!g_closeDone) g_closeDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   SetConsoleCtrlHandler(ctrlHandler, TRUE);
   SetUnhandledExceptionFilter(crashFilter);
   std::set_terminate(onTerminate);
@@ -511,8 +529,19 @@ void Console::size(int& w, int& h) { impl_->querySize(w, h); }
 
 bool Console::poll(tv::Event& e, int timeoutMs) {
   Impl& d = *impl_;
+  auto closing = [&] {
+    if (!g_closing || WaitForSingleObject(g_closing, 0) != WAIT_OBJECT_0) return false;
+    e = tv::Event{};
+    e.type = tv::EventType::Close;
+    return true;
+  };
+  if (closing()) return true;
   if (d.queue.empty()) {
-    const DWORD wait = WaitForSingleObject(d.in, timeoutMs < 0 ? INFINITE : static_cast<DWORD>(timeoutMs));
+    const HANDLE handles[2] = {d.in, g_closing};
+    const DWORD n = g_closing ? 2 : 1;
+    const DWORD wait =
+        WaitForMultipleObjects(n, handles, FALSE, timeoutMs < 0 ? INFINITE : static_cast<DWORD>(timeoutMs));
+    if (wait == WAIT_OBJECT_0 + 1 && closing()) return true;
     if (wait == WAIT_OBJECT_0) d.readAvailable();
     d.checkResize();
   }
@@ -543,9 +572,14 @@ void Console::present(const tv::ScreenBuffer& sb, bool cursorVisible, int cx, in
       for (int i = x + 1; i < w && i - lastChanged <= 4; ++i) {
         if (full || !(sb.at(i, y) == d.prev.at(i, y))) lastChanged = i;
       }
-      appendCup(cells, y, x);
-      for (int i = x; i <= lastChanged; ++i) {
+      // A wide character is written whole: start at its left half, and take
+      // its right half along when the run ends on its left one.
+      const int start = (sb.at(x, y).ch == 0 && x > 0) ? x - 1 : x;
+      if (lastChanged + 1 < w && sb.at(lastChanged + 1, y).ch == 0) ++lastChanged;
+      appendCup(cells, y, start);
+      for (int i = start; i <= lastChanged; ++i) {
         const tv::Cell& c = sb.at(i, y);
+        if (c.ch == 0) continue;  // the right half of the wide character just written
         if (c.fg != fg || c.bg != bg) {
           appendSgr(cells, c.fg, c.bg);
           fg = c.fg;
@@ -587,6 +621,12 @@ void Console::present(const tv::ScreenBuffer& sb, bool cursorVisible, int cx, in
 
 void Console::invalidate() { impl_->full = true; }
 
+void Console::exitAfterClose() {
+  impl_->restore();  // the handler stays registered: it is still waiting on g_closeDone
+  if (g_closeDone) SetEvent(g_closeDone);
+  ExitProcess(0);
+}
+
 void Console::setTitle(std::u32string_view title) {
   SetConsoleTitleW(utf::toWide(title).c_str());
 }
@@ -610,9 +650,31 @@ bool openClipboard() {
   return false;
 }
 
+// EDIT_CLIPBOARD=private: a clipboard inside Edit only.
+struct PrivateClipboard {
+  bool on = false;
+  std::u32string text;
+  std::uint32_t sequence = 1;
+  PrivateClipboard() {
+    wchar_t buf[16];
+    const DWORD n = GetEnvironmentVariableW(L"EDIT_CLIPBOARD", buf, 16);
+    on = n > 0 && n < 16 && _wcsicmp(buf, L"private") == 0;
+  }
+};
+
+PrivateClipboard& privateClipboard() {
+  static PrivateClipboard p;
+  return p;
+}
+
 }  // namespace
 
 bool clipboardSet(std::u32string_view text) {
+  if (PrivateClipboard& p = privateClipboard(); p.on) {
+    p.text = text;
+    ++p.sequence;
+    return true;
+  }
   std::u32string crlf;
   crlf.reserve(text.size() + text.size() / 16);
   for (char32_t c : text) {
@@ -642,6 +704,10 @@ bool clipboardSet(std::u32string_view text) {
 
 bool clipboardGet(std::u32string& text) {
   text.clear();
+  if (const PrivateClipboard& p = privateClipboard(); p.on) {
+    text = p.text;
+    return true;
+  }
   if (!openClipboard()) return false;
   bool ok = false;
   if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
@@ -666,7 +732,15 @@ bool clipboardGet(std::u32string& text) {
   return ok;
 }
 
-bool clipboardHasText() { return IsClipboardFormatAvailable(CF_UNICODETEXT) != 0; }
+bool clipboardHasText() {
+  if (const PrivateClipboard& p = privateClipboard(); p.on) return !p.text.empty();
+  return IsClipboardFormatAvailable(CF_UNICODETEXT) != 0;
+}
+
+std::uint32_t clipboardSequence() {
+  if (const PrivateClipboard& p = privateClipboard(); p.on) return p.sequence;
+  return GetClipboardSequenceNumber();
+}
 
 // --- directories ---
 

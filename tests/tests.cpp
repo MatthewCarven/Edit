@@ -1,7 +1,9 @@
 // Unit tests for the parts of Edit that don't need a console: the text buffer,
-// file encodings and line endings, undo/redo, file name patterns, and window
-// arrangement (tile, cascade, fitting to a resized terminal). No framework: each CHECK
-// prints the failing expression and the run exits non-zero if any failed.
+// file encodings and line endings, undo/redo, file name patterns, window
+// arrangement (tile, cascade, fitting to a resized terminal), character widths
+// and the screen grid, column blocks, views sharing a document, recovery files
+// and edit.ini. No framework: each CHECK prints the failing expression and the
+// run exits non-zero if any failed.
 
 #include <cstdio>
 #include <filesystem>
@@ -10,11 +12,13 @@
 
 #include "app/config.h"
 #include "app/keymap.h"
+#include "editor/columns.h"
 #include "editor/document.h"
 #include "editor/search.h"
 #include "editor/syntax.h"
 #include "editor/text_buffer.h"
 #include "tv/layout.h"
+#include "tv/screen.h"
 #include "util/utf.h"
 #include "util/ini.h"
 #include "util/wildcard.h"
@@ -534,6 +538,14 @@ static void testConfigAndKeys() {
   CHECK(!k.rebind(U"Hyper+S", U"Save", why));
   CHECK(cmdFromName(U"gotomark3") == Cmd::GotoMark3 && cmdName(Cmd::SetMark0) == U"SetMark0");
   CHECK(cmdName(Cmd::MatchBracket) == U"MatchBracket");
+  CHECK(cmdFromName(U"columntoggle") == Cmd::ColumnToggle && cmdName(Cmd::NewView) == U"NewView");
+  tv::KeyEvent asu;
+  asu.code = tv::kUp;
+  asu.mods = tv::ModAlt | tv::ModShift;
+  CHECK(k.lookup(asu, Prefix::None, ext) == Cmd::ColumnUp);  // not Alt+Up's move-line
+  tv::KeyEvent n;
+  n.ch = U'n';
+  CHECK(k.lookup(n, Prefix::CtrlK, ext) == Cmd::ColumnToggle);
 }
 
 static void testFitAndClamp() {
@@ -553,7 +565,197 @@ static void testFitAndClamp() {
   CHECK(r.x == 74 && r.y == 23);
 }
 
+static void testWidths() {
+  CHECK(utf::charWidth(U'a') == 1 && utf::charWidth(U'é') == 1 && utf::charWidth(U'─') == 1);
+  CHECK(utf::charWidth(U'中') == 2 && utf::charWidth(U'あ') == 2 && utf::charWidth(U'한') == 2);
+  CHECK(utf::charWidth(U'Ａ') == 2);              // fullwidth A
+  CHECK(utf::charWidth(0x1F600) == 2);           // 😀
+  CHECK(utf::charWidth(0x2705) == 2);            // ✅
+  CHECK(utf::charWidth(0x2764) == 1);            // ❤ is text-style unless a selector follows
+  CHECK(utf::charWidth(0x303F) == 1 && utf::charWidth(0x3000) == 2);  // the CJK half space; the ideographic space
+  CHECK(utf::charWidth(0x20000) == 2 && utf::charWidth(0xFF61) == 1);  // CJK extension B; halfwidth katakana
+  CHECK(utf::textWidth(U("a中b😀")) == 6);
+}
+
+static void testScreenWide() {
+  tv::ScreenBuffer sb;
+  sb.resize(10, 2);
+  const tv::Attr a{0xFFFFFF, 0x0000AA};
+  CHECK(sb.text(0, 0, U("a中b"), a) == 4);
+  CHECK(sb.at(1, 0).ch == U'中' && sb.at(2, 0).ch == 0 && sb.at(3, 0).ch == U'b');
+  sb.put(2, 0, U'x', a);  // over the right half: the left half goes too
+  CHECK(sb.at(1, 0).ch == U' ' && sb.at(2, 0).ch == U'x');
+  sb.text(4, 0, U("中"), a);
+  sb.put(4, 0, U'y', a);  // over the left half: the right half goes
+  CHECK(sb.at(4, 0).ch == U'y' && sb.at(5, 0).ch == U' ');
+  sb.put(9, 0, U'中', a);  // no room for the right half on screen
+  CHECK(sb.at(9, 0).ch == U' ');
+  sb.text(0, 1, U("中中中"), a);
+  sb.setClip({0, 1, 3, 1});
+  sb.put(2, 1, U'中', a);  // the right half would be outside the clip
+  // ...and the wide char it was drawn over loses its right half, even outside the clip.
+  CHECK(sb.at(2, 1).ch == U' ' && sb.at(3, 1).ch == U' ' && sb.at(4, 1).ch == U'中');
+  sb.resetClip();
+  sb.text(0, 1, U("中中中"), a);
+  sb.fill({1, 1, 2, 1}, U'.', a);  // cuts both the first and the second wide char
+  CHECK(sb.at(0, 1).ch == U' ' && sb.at(1, 1).ch == U'.' && sb.at(2, 1).ch == U'.' && sb.at(3, 1).ch == U' ');
+  CHECK(sb.at(4, 1).ch == U'中' && sb.at(5, 1).ch == 0);
+  CHECK(sb.text(0, 1, U("ab中"), a, 3) == 2);  // a wide char that won't fit in maxW isn't drawn
+  CHECK(tv::hotTextWidth(U("~中~文")) == 4);
+  sb.put(0, 0, 0, a);  // a NUL in the text shows as a dot, never as a half-cell marker
+  CHECK(sb.at(0, 0).ch == U'·');
+}
+
+static void testColumns() {
+  // Visual columns with tabs (4) and wide characters.
+  const std::u32string s = U("a\tb中c");
+  CHECK(visualCol(s, 1, 4) == 1 && visualCol(s, 2, 4) == 4 && visualCol(s, 4, 4) == 7 && visualCol(s, 5, 4) == 8);
+  CHECK(colAtVisual(s, 2, 4) == 1 && colAtVisual(s, 5, 4) == 3 && colAtVisual(s, 6, 4) == 3 && colAtVisual(s, 99, 4) == 5);
+  CHECK(colAtOrAfterVisual(s, 2, 4) == 2 && colAtOrAfterVisual(s, 6, 4) == 4 && colAtOrAfterVisual(s, 99, 4) == 5);
+
+  TextBuffer b;
+  b.setText(U"abcdef\nab\n\n0123456789");
+  const ColumnRect r{0, 3, 1, 4};  // cells 1..3 of every line
+  const auto spans = columnSpans(b, r, 4);
+  CHECK(spans.size() == 4 && spans[0].c1 == 1 && spans[0].c2 == 4 && spans[1].c1 == 1 && spans[1].c2 == 2 &&
+        spans[2].c1 == 0 && spans[2].c2 == 0);
+  const auto lines = columnCopy(b, r, 4);
+  CHECK(lines.size() == 4 && lines[0] == U"bcd" && lines[1] == U"b  " && lines[2] == U"   " && lines[3] == U"123");
+  CHECK(columnPlainText(b, r, 4) == U"bcd\nb\n\n123");
+
+  // A wide character straddling the left edge is left out; the rest keeps its place.
+  TextBuffer w;
+  w.setText(U("中ab"));
+  CHECK(columnCopy(w, {0, 0, 1, 4}, 4)[0] == U" ab");
+
+  // Paste: into the middle, past short lines (padded), and past the end of the file.
+  auto apply = [](TextBuffer& t, const std::vector<ColumnInsert>& plan) {
+    for (const ColumnInsert& in : plan) t.insert(in.at, in.text);
+  };
+  TextBuffer p;
+  p.setText(U"0123456\nxy\nlong line here");
+  apply(p, columnPastePlan(p, 0, 3, {U"AB", U"CD", U"EF", U"GH"}, 4));
+  CHECK(p.allText() == U"012AB3456\nxy CD\nlonEFg line here\n   GH");
+  TextBuffer q;
+  q.setText(U"abc\nabc");
+  apply(q, columnPastePlan(q, 0, 3, {U"X ", U"Y "}, 4));
+  CHECK(q.allText() == U"abcX\nabcY");  // no trailing spaces left at the end of a line
+  TextBuffer e;
+  apply(e, columnPastePlan(e, 0, 2, {U"a", U"b"}, 4));
+  CHECK(e.allText() == U"  a\n  b");
+}
+
+// Records what a view would be told.
+struct Recorder : DocObserver {
+  std::vector<std::string> log;
+  void textInserted(Pos at, Pos end) override {
+    log.push_back("+" + std::to_string(at.line) + "." + std::to_string(at.col) + "-" + std::to_string(end.line) + "." +
+                  std::to_string(end.col));
+  }
+  void textErased(Pos a, Pos b) override {
+    log.push_back("-" + std::to_string(a.line) + "." + std::to_string(a.col) + "-" + std::to_string(b.line) + "." +
+                  std::to_string(b.col));
+  }
+};
+
+static void testObservers() {
+  Document d;
+  Recorder me, other;
+  d.attach(&me);
+  d.attach(&other);
+  d.attach(&other);  // twice is once
+  CHECK(d.observerCount() == 2);
+  SelState s{};
+  d.beginStep(EditKind::Other, s, false);
+  d.insert({0, 0}, U"ab\ncd", &me);  // `me` made the change: only the other view hears of it
+  d.erase({0, 1}, {1, 1}, &me);
+  d.endStep(s);
+  CHECK(me.log.empty());
+  CHECK(other.log.size() == 2 && other.log[0] == "+0.0-1.2" && other.log[1] == "-0.1-1.1");
+  CHECK(d.buf.allText() == U"ad");
+  other.log.clear();
+  CHECK(d.undo(s));  // undo and redo tell everyone, in the order they happen
+  CHECK(me.log.size() == 2 && me.log[0] == "+0.1-1.1" && me.log[1] == "-0.0-1.2");
+  CHECK(other.log == me.log);
+  me.log.clear();
+  CHECK(d.redo(s) && me.log.size() == 2 && me.log[0] == "+0.0-1.2" && d.buf.allText() == U"ad");
+  d.detach(&other);
+  d.detach(&me);
+  CHECK(d.observerCount() == 0);
+
+  Document clip;
+  clip.specialName = U"Clipboard";
+  CHECK(clip.special() && !clip.untitled() && clip.displayName() == U"Clipboard");
+}
+
+static void testRecovery() {
+  const fs::path dir = fs::temp_directory_path() / L"edit-tests";
+  fs::create_directories(dir);
+  const fs::path file = dir / L"notes é.txt";
+  CHECK(Document::recoveryPathFor(file) == dir / L"notes é.txt.edit-recover");
+  Document d;
+  d.buf.setText(U("café\nline two"));
+  d.encoding = Encoding::Ansi;
+  d.eol = Eol::LF;
+  std::u32string err;
+  const fs::path rec = Document::recoveryPathFor(file);
+  CHECK(d.writeRecovery(rec, err));
+  {
+    std::ifstream f(rec, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    CHECK(bytes == "caf\xE9\nline two");  // written as save() would write it
+  }
+  std::u32string back;
+  CHECK(Document::readRecovery(rec, back, err) && back == U("café\nline two"));
+  CHECK(!Document::readRecovery(dir / L"missing.edit-recover", back, err) && !err.empty());
+  fs::remove_all(dir);
+}
+
+static void testSessionConfig() {
+  const fs::path dir = fs::temp_directory_path() / L"edit-tests";
+  fs::create_directories(dir);
+  const fs::path p = dir / L"edit.ini";
+  Config c;
+  c.sessionW = 120;
+  c.sessionH = 40;
+  Config::SessionWindow a;
+  a.file = L"C:\\work\\a, b.txt";  // a comma in the name survives
+  a.x = -3;
+  a.y = 2;
+  a.w = 60;
+  a.h = 20;
+  a.zoomed = true;
+  a.line = 41;
+  a.col = 7;
+  a.top = 30;
+  c.session = {a, a};
+  c.session[1].file = L"C:\\work\\c.txt";
+  std::u32string err;
+  CHECK(c.save(p, err));
+  Config d;
+  std::vector<std::u32string> warn;
+  CHECK(d.load(p, err, warn) && warn.empty());
+  CHECK(d.restoreSession && d.sessionW == 120 && d.sessionH == 40 && d.session.size() == 2);
+  if (d.session.size() == 2) {
+    const Config::SessionWindow& s = d.session[0];
+    CHECK(s.file == fs::path(L"C:\\work\\a, b.txt") && s.x == -3 && s.y == 2 && s.w == 60 && s.h == 20 && s.zoomed &&
+          s.line == 41 && s.col == 7 && s.top == 30);
+    CHECK(d.session[1].file == fs::path(L"C:\\work\\c.txt"));
+  }
+  std::ofstream(p, std::ios::binary) << "[session]\r\nrestore = no\r\nwindow = 1,2,3\r\nwindow = 0,1,80,23,0,0,0,0,C:\\x.txt\r\n";
+  Config e;
+  warn.clear();
+  CHECK(e.load(p, err, warn) && !e.restoreSession && e.session.size() == 1 && warn.size() == 1);
+  fs::remove_all(dir);
+}
+
 int main() {
+  testWidths();
+  testScreenWide();
+  testColumns();
+  testObservers();
+  testRecovery();
+  testSessionConfig();
   testInsertErase();
   testDecodeEncode();
   testUndoMerging();
