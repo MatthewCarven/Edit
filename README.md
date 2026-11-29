@@ -1,5 +1,7 @@
 # Edit
 
+[![CI](https://github.com/MatthewCarven/Edit/actions/workflows/ci.yml/badge.svg)](https://github.com/MatthewCarven/Edit/actions/workflows/ci.yml)
+
 A multi-window text editor for the Windows terminal, in the spirit of the
 old DOS `edit` command and Borland's Turbo C++ IDE: a desktop of blue windows
 with double-line frames and drop shadows, a menu bar, grey dialogs with green
@@ -138,6 +140,17 @@ clipboard, check at the end that your real settings were never touched, and
 borrow the real clipboard only if it holds plain text, putting it back after.
 The screenshots above come from the same run: `tests\readme-shots.ps1` turns
 them into PNGs.
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds
+Edit and runs both test suites on every push and pull request, on a Windows
+runner. Each run keeps the `edit.exe` it built and the captured test screens
+as downloadable artifacts. Pushing a version tag publishes a release with
+`edit.exe` and a zip attached:
+
+```
+git tag v0.4.0
+git push origin v0.4.0
+```
 
 ```
 src/platform/   the Windows console: keys, mouse, paste bursts, output,

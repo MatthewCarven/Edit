@@ -244,3 +244,18 @@ checks 204 → 210, all green; the README renders on GitHub with both images.
 
 Later the same evening: Matthew chose the MIT licence. Added LICENSE (copyright 2026 Matthew
 Carven) and a Licence section to the README.
+
+## 2026-11-29: CI and releases
+
+GitHub Actions (`.github/workflows/ci.yml`): on every push to master and every pull request,
+windows-latest (Windows Server 2025 with Visual Studio 2026) runs `build.cmd`, `build.cmd
+test` and `build.cmd pty`, and keeps edit.exe and the captured test screens as artifacts.
+A `v*` tag adds a release job (ubuntu-latest, gh CLI, no third-party actions) that publishes
+edit.exe and a zip with LICENSE and README. Actions pinned to their current majors
+(checkout v7, upload-artifact v7, download-artifact v8).
+
+First run green in about 3 minutes: 267 unit checks and 216 end-to-end checks. The
+real-clipboard scenario, which skips itself on Matthew's laptop because his clipboard
+always holds rich content, ran on the runner (an empty clipboard), so CI now covers it:
+216 there against 210 locally. ConPTY works on hosted runners as it does here. README has
+the CI badge and a note on tagging a release. No release made yet: Matthew's call.
