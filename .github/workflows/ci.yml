@@ -1,0 +1,89 @@
+# Builds Edit and runs both test suites on every push and pull request.
+# Pushing a version tag (git tag v0.4.0 && git push origin v0.4.0) also
+# publishes a GitHub Release with edit.exe and a zip attached.
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # build.cmd finds Visual Studio through vswhere, as it does locally.
+      - name: Build edit.exe
+        shell: cmd
+        run: build.cmd
+
+      - name: Unit tests
+        shell: cmd
+        run: build.cmd test
+
+      # Runs edit.exe inside a Windows pseudo console (ConPTY), sending real
+      # key and mouse events and checking the screen and the saved files.
+      - name: End-to-end tests
+        shell: cmd
+        run: build.cmd pty
+
+      - name: Keep edit.exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: edit-exe
+          path: build/edit.exe
+          if-no-files-found: error
+
+      # Every screen the end-to-end tests captured, in colour: open
+      # snapshots.html to see what Edit drew, pass or fail.
+      - name: Keep the test screens
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-screens
+          path: build/pty/*.html
+          if-no-files-found: ignore
+
+  release:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: edit-exe
+          path: dist
+
+      - name: Make the zip
+        run: |
+          cp LICENSE README.md dist/
+          cd dist
+          zip "edit-${GITHUB_REF_NAME}-windows-x64.zip" edit.exe LICENSE README.md
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          dist/edit.exe "dist/edit-${GITHUB_REF_NAME}-windows-x64.zip"
+          --title "Edit $GITHUB_REF_NAME"
+          --generate-notes
+          --verify-tag
