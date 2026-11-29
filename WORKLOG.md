@@ -263,3 +263,5 @@ the CI badge and a note on tagging a release. No release made yet: Matthew's cal
 Published v0.4.0 at Matthew's say-so: the tag run built, tested (all green) and released
 edit.exe plus edit-v0.4.0-windows-x64.zip; the downloaded exe runs ("Edit 0.4 (M3)"). The
 release notes are GitHub's generated changelog link only. README now points at the release.
+2026-11-30: replaced the v0.4.0 release notes with a proper summary (highlights, getting started,
+SmartScreen, known limits, what's next, SHA-256 of both downloads) at Matthew's go-ahead.
