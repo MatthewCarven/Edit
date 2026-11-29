@@ -150,3 +150,7 @@ src/app/        the application: desktop, menus, commands, keymap, edit.ini
 src/util/       UTF conversions and character widths, file patterns, INI
 tests/          unit tests, end-to-end tests, the screenshot script
 ```
+
+## Licence
+
+MIT: see [LICENSE](LICENSE). Use it, change it, share it; keep the copyright notice.

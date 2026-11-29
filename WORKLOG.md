@@ -241,3 +241,6 @@ open (classic) and with the Find dialog (dark), writes each screen as its own HT
 `tests\readme-shots.ps1` renders them with headless Chrome (a throwaway profile) at 2x.
 Cascadia Mono at line-height 1.15: at 1.2 thin dark lines showed between rows. End-to-end
 checks 204 → 210, all green; the README renders on GitHub with both images.
+
+Later the same evening: Matthew chose the MIT licence. Added LICENSE (copyright 2026 Matthew
+Carven) and a Licence section to the README.

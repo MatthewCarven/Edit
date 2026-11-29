@@ -3,7 +3,6 @@
 ## Waiting on Matthew
 - [ ] **Work through [TESTLOG.md](TESTLOG.md)**: everything not yet tried by hand, M1 onwards.
       Its "Do now" section (2 minutes) decides whether any keys need to move.
-- [ ] Choose a licence for the GitHub repo (none yet, so others may look but not reuse).
 
 ## Next
 - [ ] M4: Turbo C++ mode: compile, message window, run, user screen
