@@ -106,6 +106,11 @@ aren't saved between runs yet (the config file is M3).
 - Themes: Classic and Dark, switch in Options → Colors
 
 ### M3: power editing
+Split in two sessions (2026-11-29), it's the biggest milestone. **Part 1**: Find / Replace /
+Search again, syntax highlighting, bookmarks, bracket matching, the config file (with key
+overrides) and recent files. **Part 2**: column blocks, multiple views of one file, the
+clipboard window, restoring the last session, a recovery file when the console is closed,
+wide characters, drag auto-scroll.
 - Find, Replace (match case, whole words, regex, direction, scope), Find Next F3, Go to line
 - Mouse in the editor: click, drag-select, double-click word, triple-click line, wheel
 - Column/block selection (Alt+drag, Alt+Shift+arrows); block indent/unindent; bookmarks
