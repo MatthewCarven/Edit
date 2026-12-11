@@ -50,6 +50,10 @@ int decodeOne(std::string_view in, std::size_t i, char32_t& cp) {
 }
 
 void appendUtf8(std::string& out, char32_t c) {
+  // A lone surrogate has no UTF-8 form: writing one raw would make the whole
+  // file invalid UTF-8 (it would read back as Windows-1252). As with a code
+  // point above U+10FFFF, it becomes U+FFFD.
+  if (c >= 0xD800 && c <= 0xDFFF) c = kReplacement;
   if (c < 0x80) {
     out.push_back(static_cast<char>(c));
   } else if (c < 0x800) {
