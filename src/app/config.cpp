@@ -44,6 +44,18 @@ bool parseInts(std::u32string_view s, int count, std::vector<int>& out, std::u32
   return true;
 }
 
+// A file name from the ini must become a path. A value with a lone surrogate
+// can't (the conversion throws), so it is refused rather than taking Edit
+// down: a bad edit.ini must never stop the editor from starting.
+bool tryPath(const std::u32string& s, fs::path& out) {
+  try {
+    out = fs::path(s);
+    return true;
+  } catch (const std::filesystem::filesystem_error&) {
+    return false;
+  }
+}
+
 std::u32string lowerPath(const fs::path& p) {
   std::u32string s = p.lexically_normal().u32string();
   for (char32_t& c : s) {
@@ -99,7 +111,13 @@ bool Config::load(const fs::path& p, std::u32string& error, std::vector<std::u32
   for (const util::IniEntry& e : ini.section(U"keys")) keys.push_back({e.key, e.value});
   recent.clear();
   for (const util::IniEntry& e : ini.section(U"recent")) {
-    if (!e.value.empty() && static_cast<int>(recent.size()) < kMaxRecent) recent.emplace_back(e.value);
+    if (e.value.empty()) continue;
+    fs::path p;
+    if (!tryPath(e.value, p)) {
+      warnings.push_back(U"a [recent] entry isn't a usable file name");
+      continue;
+    }
+    if (static_cast<int>(recent.size()) < kMaxRecent) recent.push_back(std::move(p));
   }
 
   session.clear();
@@ -117,8 +135,9 @@ bool Config::load(const fs::path& p, std::u32string& error, std::vector<std::u32
       }
     } else if (util::sameName(e.key, U"window")) {
       // x,y,w,h,zoomed,line,col,top,file
+      fs::path file;
       if (parseInts(e.value, 8, n, rest) && !rest.empty() && n[2] > 0 && n[3] > 0 && n[5] >= 0 && n[6] >= 0 &&
-          n[7] >= 0) {
+          n[7] >= 0 && tryPath(std::u32string(rest), file)) {
         SessionWindow w;
         w.x = n[0];
         w.y = n[1];
@@ -128,7 +147,7 @@ bool Config::load(const fs::path& p, std::u32string& error, std::vector<std::u32
         w.line = n[5];
         w.col = n[6];
         w.top = n[7];
-        w.file = std::u32string(rest);
+        w.file = std::move(file);
         session.push_back(std::move(w));
       } else {
         badWindow = true;
