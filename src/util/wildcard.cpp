@@ -17,12 +17,14 @@ bool matchOne(std::u32string_view p, std::u32string_view n) {
   std::size_t pi = 0, ni = 0;
   std::size_t star = std::u32string_view::npos, mark = 0;
   while (ni < n.size()) {
-    if (pi < p.size() && (p[pi] == U'?' || fold(p[pi]) == fold(n[ni]))) {
-      ++pi;
-      ++ni;
-    } else if (pi < p.size() && p[pi] == U'*') {
+    if (pi < p.size() && p[pi] == U'*') {
+      // The '*' is a wildcard, never a literal match of a '*' in the name:
+      // taken literally it is lost, and "a*b" could no longer match "a*ab".
       star = pi++;
       mark = ni;
+    } else if (pi < p.size() && (p[pi] == U'?' || fold(p[pi]) == fold(n[ni]))) {
+      ++pi;
+      ++ni;
     } else if (star != std::u32string_view::npos) {
       pi = star + 1;
       ni = ++mark;
