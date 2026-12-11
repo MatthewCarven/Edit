@@ -234,6 +234,14 @@ void FileDialog::close(int r) {
 void FileDialog::accept(std::u32string text) {
   text = trim(std::move(text));
   if (text.empty()) return;
+  // A name with a lone surrogate (a broken IME or a damaged paste) has no
+  // path form: the conversion throws, so refuse the name instead.
+  for (char32_t c : text) {
+    if (c >= 0xD800 && c <= 0xDFFF) {
+      info_->text = U"That name has a character that can't be in a file name";
+      return;
+    }
+  }
   fs::path p(text);
   if (p.is_relative()) p = dir_ / p;
   std::error_code ec;
