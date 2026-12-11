@@ -30,7 +30,11 @@ class MenuBar {
   // Draws the bar across row 0; `selected` highlights one title.
   void draw(ScreenBuffer& sb, int width, const Theme& t, int selected = -1);
   int titleAt(int x) const;  // which title is under column x, or -1
-  int titleX(int i) const { return x_[static_cast<std::size_t>(i)]; }
+  // Where title i starts. Only draw() fills x_, and a too-small screen skips
+  // the bar entirely, so answer 0 until then rather than read past the end.
+  int titleX(int i) const {
+    return i >= 0 && i < static_cast<int>(x_.size()) ? x_[static_cast<std::size_t>(i)] : 0;
+  }
   int menuForLetter(char32_t c) const;  // the menu whose hot letter is c, or -1
 
  private:
